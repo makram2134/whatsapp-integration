@@ -68,9 +68,10 @@ const PREFERRED_MODELS = ['gemini-3.1-pro-preview', 'gemini-3.5-flash-lite', 'ge
 
 // Auto-fetch models from Google + probe each preferred model for real.
 // Green dot ONLY when the probe actually succeeded. No key -> configured:false.
+// source: 'env' (Render env var) or 'dashboard' (key pasted in the AI card).
 export const getAiModels = async (req, res) => {
   if (!gemini.geminiConfigured()) {
-    return res.json({ status: true, data: { configured: false, models: [], note: 'GEMINI_API_KEY is not set on the server. Add it in Render Dashboard -> Environment.' } });
+    return res.json({ status: true, data: { configured: false, source: null, models: [], note: 'No Gemini API key set yet — paste your key in the AI Chatbot card below.' } });
   }
   try {
     const fetched = await gemini.listModels();
@@ -86,15 +87,30 @@ export const getAiModels = async (req, res) => {
       const p = probed[m];
       return { model: m, working: p ? p.working : null, error: p && !p.working ? (p.error || 'probe failed') : undefined, preferred: PREFERRED_MODELS.includes(m) };
     });
-    res.json({ status: true, data: { configured: true, models } });
+    res.json({ status: true, data: { configured: true, source: gemini.keySource(), models } });
   } catch (e) {
     res.status(400).json({ status: false, error: e.message || 'Could not fetch models from Google.' });
   }
 };
 
+// Save a Gemini API key pasted in the dashboard. The key is validated
+// against Google first; a bad key is rejected and never saved. The key
+// itself is never returned in any response.
+export const saveAiKey = async (req, res) => {
+  const result = await gemini.saveApiKey(req.body?.key);
+  if (!result.ok) return res.status(400).json({ status: false, error: result.error });
+  res.json({ status: true, data: { configured: true, source: gemini.keySource() } });
+};
+
+// Remove the dashboard-saved key (an env var key, if set, remains).
+export const deleteAiKey = (req, res) => {
+  gemini.deleteApiKey();
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource() } });
+};
+
 export const getAiSettings = (req, res) => {
   const t = tenantOf(req);
-  res.json({ status: true, data: { configured: gemini.geminiConfigured(), ...(db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false }) } });
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), ...(db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false }) } });
 };
 
 export const setAiSettings = (req, res) => {
@@ -107,7 +123,7 @@ export const setAiSettings = (req, res) => {
     replyToGroups: b.replyToGroups === true,
   };
   persist('aiSettings');
-  res.json({ status: true, data: { configured: gemini.geminiConfigured(), ...db.aiSettings[t] } });
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), ...db.aiSettings[t] } });
 };
 
 // Test the bot without WhatsApp: type a customer message, get Gemini's reply.
@@ -117,7 +133,7 @@ export const testAi = async (req, res) => {
   const model = String(req.body?.model || s.model || '');
   const instructions = req.body?.instructions !== undefined ? String(req.body.instructions) : (s.instructions || '');
   const message = String(req.body?.message || '').slice(0, 2000);
-  if (!gemini.geminiConfigured()) return res.status(400).json({ status: false, error: 'GEMINI_API_KEY is not set on the server.' });
+  if (!gemini.geminiConfigured()) return res.status(400).json({ status: false, error: 'Gemini API key is not set — paste it in the AI Chatbot card first.' });
   if (!model) return res.status(400).json({ status: false, error: 'Select a model first.' });
   if (!message) return res.status(400).json({ status: false, error: 'Type a customer message to test.' });
   try {
