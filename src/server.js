@@ -5,6 +5,7 @@ import express from 'express';
 import { initSocket } from './core/socket.js';
 import whatsappRoutes from './routes/whatsapp.routes.js';
 import crmRoutes from './routes/crm.routes.js';
+import platformRoutes from './routes/platform.routes.js';
 import { reconnectSavedSessions, runDueCampaigns } from './services/whatsapp.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -14,10 +15,12 @@ const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 const app = express();
 app.use(express.json({ limit: '2mb' }));
 app.use(express.static(path.join(__dirname, '..', 'public')));
+app.use('/uploads', express.static(path.join(process.cwd(), 'data', 'uploads')));
 
 app.get('/health', (req, res) => res.json({ ok: true, service: 'whatsapp-integration', time: new Date().toISOString() }));
 app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/crm', crmRoutes);
+app.use('/api/platform', platformRoutes);
 
 // Campaign scheduler: check every 30s for due campaigns (individuals + groups)
 setInterval(() => { runDueCampaigns().catch(() => {}); }, 30000);
