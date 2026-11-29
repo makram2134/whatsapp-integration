@@ -9,7 +9,9 @@ import { cleanPhone } from '../services/whatsapp.helpers.js';
 // Accepts image/*, video/*, audio/*, PDF and common docs, max 25 MB.
 // Stored in data/uploads/ with a unique safe filename; served at /uploads/<file>.
 const ALLOWED_MIME = /^(image|video|audio)\//;
-const ALLOWED_EXT = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|zip)$/i;
+// Extension fallback: some clients (curl, older pickers) send a generic mimetype,
+// so accept known media/document extensions too.
+const ALLOWED_EXT = /\.(png|jpe?g|webp|gif|mp4|mov|webm|mkv|mp3|ogg|opus|wav|m4a|pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|zip)$/i;
 export const uploadMiddleware = multer({
   storage: multer.diskStorage({
     destination: (req, file, cb) => cb(null, uploadsDir),
@@ -59,21 +61,147 @@ export const getGroupsSchedule = (req, res) => {
 const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.body?.tenantId || 'main';
 const list = (map, t) => tenantList(map, t);
 
+import * as gemini from '../services/gemini.service.js';
+
+// ---------- Gemini AI Chatbot ----------
+const PREFERRED_MODELS = ['gemini-3.1-pro-preview', 'gemini-3.5-flash-lite', 'gemini-3.8-flash-tts', 'gemini-3.8-flash', 'gemini-4-argon', 'gemini-nano-banana-2.1', 'gemini-3-flash-preview'];
+
+// Auto-fetch models from Google + probe each preferred model for real.
+// Green dot ONLY when the probe actually succeeded. No key -> configured:false.
+export const getAiModels = async (req, res) => {
+  if (!gemini.geminiConfigured()) {
+    return res.json({ status: true, data: { configured: false, models: [], note: 'GEMINI_API_KEY is not set on the server. Add it in Render Dashboard -> Environment.' } });
+  }
+  try {
+    const fetched = await gemini.listModels();
+    const all = [...new Set([...PREFERRED_MODELS, ...fetched])];
+    // Probe preferred models + up to 10 more from the fetched list (4 at a time).
+    const toProbe = [...new Set([...PREFERRED_MODELS, ...fetched.filter(m => m.includes('gemini')).slice(0, 10)])];
+    const probed = {};
+    for (let i = 0; i < toProbe.length; i += 3) {
+      const chunk = await Promise.all(toProbe.slice(i, i + 3).map(m => gemini.probeModel(m)));
+      for (const p of chunk) probed[p.model] = p;
+    }
+    const models = all.map(m => {
+      const p = probed[m];
+      return { model: m, working: p ? p.working : null, error: p && !p.working ? (p.error || 'probe failed') : undefined, preferred: PREFERRED_MODELS.includes(m) };
+    });
+    res.json({ status: true, data: { configured: true, models } });
+  } catch (e) {
+    res.status(400).json({ status: false, error: e.message || 'Could not fetch models from Google.' });
+  }
+};
+
+export const getAiSettings = (req, res) => {
+  const t = tenantOf(req);
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), ...(db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false }) } });
+};
+
+export const setAiSettings = (req, res) => {
+  const t = tenantOf(req);
+  const b = req.body || {};
+  db.aiSettings[t] = {
+    enabled: b.enabled === true,
+    model: String(b.model || '').slice(0, 120),
+    instructions: String(b.instructions || '').slice(0, 4000),
+    replyToGroups: b.replyToGroups === true,
+  };
+  persist('aiSettings');
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), ...db.aiSettings[t] } });
+};
+
+// Test the bot without WhatsApp: type a customer message, get Gemini's reply.
+export const testAi = async (req, res) => {
+  const t = tenantOf(req);
+  const s = db.aiSettings[t] || {};
+  const model = String(req.body?.model || s.model || '');
+  const instructions = req.body?.instructions !== undefined ? String(req.body.instructions) : (s.instructions || '');
+  const message = String(req.body?.message || '').slice(0, 2000);
+  if (!gemini.geminiConfigured()) return res.status(400).json({ status: false, error: 'GEMINI_API_KEY is not set on the server.' });
+  if (!model) return res.status(400).json({ status: false, error: 'Select a model first.' });
+  if (!message) return res.status(400).json({ status: false, error: 'Type a customer message to test.' });
+  try {
+    const reply = await gemini.generateReply(model, instructions, [], message);
+    res.json({ status: true, data: { model, reply } });
+  } catch (e) {
+    res.status(400).json({ status: false, error: e.message || 'Gemini failed.' });
+  }
+};
+
 // ---------- Conversations / Live Chat ----------
+// Filters (CRM inbox): new=unread, all=open, assigned=agent set, favourites=pinned,
+// negotiations=has internal notes, urgent=due follow-up, completed/closed=status closed,
+// archives=archived or blocked. Counts are returned for the filter badges.
 export const getConversations = (req, res) => {
   const t = tenantOf(req);
-  let convs = [...list(db.conversations, t)];
+  const all = [...list(db.conversations, t)];
+  const duePhones = new Set((db.followups[t] || []).filter(f => !f.done && new Date(f.date).getTime() <= Date.now()).map(f => f.contactPhone));
+  const isVisible = c => !c.archived && c.status !== 'blocked';
+  const counts = {
+    new: all.filter(c => isVisible(c) && (c.unread || 0) > 0).length,
+    all: all.filter(isVisible).length,
+    assigned: all.filter(c => isVisible(c) && c.agent).length,
+    favourites: all.filter(c => isVisible(c) && c.pinned).length,
+    negotiations: all.filter(c => isVisible(c) && (c.notes || []).length > 0).length,
+    urgent: all.filter(c => isVisible(c) && c.phone && duePhones.has(c.phone)).length,
+    completed: all.filter(c => isVisible(c) && c.status === 'closed').length,
+    closed: all.filter(c => isVisible(c) && c.status === 'closed').length,
+    archives: all.filter(c => c.archived || c.status === 'blocked').length,
+  };
+  let convs = all;
   const { filter, q } = req.query;
-  if (filter === 'unread') convs = convs.filter(c => (c.unread || 0) > 0);
-  if (filter === 'individual') convs = convs.filter(c => !c.isGroup);
-  if (filter === 'group') convs = convs.filter(c => c.isGroup);
-  if (filter === 'archived') convs = convs.filter(c => c.archived);
-  else convs = convs.filter(c => !c.archived);
+  switch (filter) {
+    case 'new': case 'unread': convs = convs.filter(c => isVisible(c) && (c.unread || 0) > 0); break;
+    case 'assigned': convs = convs.filter(c => isVisible(c) && c.agent); break;
+    case 'favourites': convs = convs.filter(c => isVisible(c) && c.pinned); break;
+    case 'negotiations': convs = convs.filter(c => isVisible(c) && (c.notes || []).length > 0); break;
+    case 'urgent': convs = convs.filter(c => isVisible(c) && c.phone && duePhones.has(c.phone)); break;
+    case 'completed': case 'closed': convs = convs.filter(c => isVisible(c) && c.status === 'closed'); break;
+    case 'archives': case 'archived': convs = convs.filter(c => c.archived || c.status === 'blocked'); break;
+    case 'individual': convs = convs.filter(c => isVisible(c) && !c.isGroup); break;
+    case 'group': convs = convs.filter(c => isVisible(c) && c.isGroup); break;
+    case 'all': convs = convs.filter(isVisible); break;
+    default: convs = convs.filter(isVisible);
+  }
   if (q) { const s = String(q).toLowerCase(); convs = convs.filter(c => (c.name || '').toLowerCase().includes(s) || (c.phone || '').includes(s) || (c.lastMessage || '').toLowerCase().includes(s)); }
   convs.sort((a, b) => (b.pinned - a.pinned) || (new Date(b.lastTime || 0) - new Date(a.lastTime || 0)));
   // attach real presence where known (unknown otherwise — never fake)
   const out = convs.map(c => ({ ...c, presence: svc.getPresence(t, c.chatId) }));
-  res.json({ status: true, data: out });
+  res.json({ status: true, data: out, counts });
+};
+
+// Set conversation status (open / closed / blocked) and/or assign an agent.
+// "Move to Closed" and "Block" in the inbox use this.
+export const setConversationStatus = (req, res) => {
+  const t = tenantOf(req);
+  const chatId = decodeURIComponent(req.params.chatId);
+  const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
+  if (!c) return res.status(404).json({ status: false, error: 'Conversation not found.' });
+  const b = req.body || {};
+  if (['open', 'closed', 'blocked'].includes(b.status)) c.status = b.status;
+  if (b.agent !== undefined) c.agent = String(b.agent || '');
+  if (b.muted !== undefined) c.muted = !!b.muted;
+  persist('conversations');
+  logActivity(t, b.by || 'admin', 'conversation_status', `${chatId}: status=${c.status} agent=${c.agent || '-'}`);
+  res.json({ status: true, data: c });
+};
+
+// ---------- Files & Media (uploaded attachments) ----------
+export const listUploads = (req, res) => {
+  try {
+    const files = fs.readdirSync(uploadsDir)
+      .map(f => { const st = fs.statSync(path.join(uploadsDir, f)); return { name: f, url: '/uploads/' + f, size: st.size, time: st.mtime.toISOString() }; })
+      .sort((a, b) => new Date(b.time) - new Date(a.time));
+    res.json({ status: true, data: files });
+  } catch (e) { res.json({ status: true, data: [] }); }
+};
+
+export const deleteUpload = (req, res) => {
+  const f = String(req.params.file || '').replace(/[^a-zA-Z0-9._-]/g, '');
+  const full = path.join(uploadsDir, f);
+  if (!f || !fs.existsSync(full)) return res.status(404).json({ status: false, error: 'File not found.' });
+  try { fs.unlinkSync(full); } catch (e) { return res.status(400).json({ status: false, error: e.message }); }
+  res.json({ status: true });
 };
 
 export const getConversationMessages = (req, res) => {
