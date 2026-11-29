@@ -4,6 +4,8 @@ const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.
 
 export const getStatus = (req, res) => res.json({ status: true, data: svc.getStatus(tenantOf(req)) });
 
+export const listSessions = (req, res) => res.json({ status: true, data: svc.listSessions() });
+
 // NON-BLOCKING — guide: return right away, QR comes via Socket.IO
 export const connect = (req, res) => {
   svc.initializeSession(tenantOf(req), req.body?.force === true).catch(() => {});
