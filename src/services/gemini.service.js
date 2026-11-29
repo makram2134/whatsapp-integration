@@ -1,11 +1,74 @@
 // Gemini (Google AI Studio) integration.
-// The API key is read ONLY from the environment variable GEMINI_API_KEY.
-// It is never stored in a file, never committed, never logged.
+// The API key comes from the environment variable GEMINI_API_KEY first,
+// otherwise from a key the user pasted in the dashboard (stored only in
+// data/gemini_key.json — gitignored, never committed, never logged,
+// never returned to the frontend).
+import fs from 'fs';
+import path from 'path';
+
 const BASE = 'https://generativelanguage.googleapis.com/v1beta';
+const KEY_FILE = path.join(process.cwd(), 'data', 'gemini_key.json');
 
-export const geminiConfigured = () => !!process.env.GEMINI_API_KEY;
+let storedKeyCache = null; // null = not loaded yet
+let storedKeyLoaded = false;
 
-const key = () => process.env.GEMINI_API_KEY || '';
+function readStoredKey() {
+  if (storedKeyLoaded) return storedKeyCache;
+  storedKeyLoaded = true;
+  try {
+    const j = JSON.parse(fs.readFileSync(KEY_FILE, 'utf8'));
+    storedKeyCache = typeof j?.key === 'string' ? j.key : null;
+  } catch { storedKeyCache = null; }
+  return storedKeyCache;
+}
+
+// The effective key: env var wins, dashboard-saved key is the fallback.
+export const getApiKey = () => (process.env.GEMINI_API_KEY || '').trim() || (readStoredKey() || '');
+
+export const geminiConfigured = () => !!getApiKey();
+
+// Where the effective key comes from: 'env' | 'dashboard' | null.
+export const keySource = () => {
+  if ((process.env.GEMINI_API_KEY || '').trim()) return 'env';
+  if (readStoredKey()) return 'dashboard';
+  return null;
+};
+
+const key = () => getApiKey();
+
+// Validate a candidate key against Google, then save it to data/gemini_key.json.
+// Returns {ok:true} on success, or {ok:false, error} with Google's real message.
+// A bad key is NEVER saved (it must not overwrite a good key).
+export async function saveApiKey(candidate) {
+  const k = String(candidate || '').trim();
+  if (!k) return { ok: false, error: 'Paste your Gemini API key first.' };
+  if (k.length < 10) return { ok: false, error: 'That key looks too short — paste the full key from Google AI Studio.' };
+  try {
+    const j = await fetchJson(`${BASE}/models?key=${encodeURIComponent(k)}&pageSize=5`);
+    if (!Array.isArray(j?.models) || j.models.length === 0) {
+      return { ok: false, error: 'Google did not return any models for this key.' };
+    }
+  } catch (e) {
+    return { ok: false, error: e.message || 'Google rejected this key.' };
+  }
+  try {
+    fs.mkdirSync(path.dirname(KEY_FILE), { recursive: true });
+    fs.writeFileSync(KEY_FILE, JSON.stringify({ key: k }), { mode: 0o600 });
+  } catch (e) {
+    return { ok: false, error: 'Could not save the key on the server: ' + e.message };
+  }
+  storedKeyCache = k;
+  storedKeyLoaded = true;
+  return { ok: true };
+}
+
+// Remove the dashboard-saved key (env var, if set, still wins afterwards).
+export function deleteApiKey() {
+  try { fs.unlinkSync(KEY_FILE); } catch {}
+  storedKeyCache = null;
+  storedKeyLoaded = true;
+  return { ok: true };
+}
 
 function modelId(name) {
   return String(name || '').replace(/^models\//, '');
@@ -31,7 +94,7 @@ async function fetchJson(url, opts = {}, timeoutMs = 20000) {
 
 // List all models available to this key (names like "models/gemini-...").
 export async function listModels() {
-  if (!geminiConfigured()) throw new Error('GEMINI_API_KEY is not set on the server.');
+  if (!geminiConfigured()) throw new Error('Gemini API key is not set — paste it in the AI Chatbot card or set GEMINI_API_KEY on the server.');
   const j = await fetchJson(`${BASE}/models?key=${encodeURIComponent(key())}&pageSize=100`);
   return (j.models || []).map(m => modelId(m.name)).filter(Boolean);
 }
@@ -72,7 +135,7 @@ export async function probeModel(model) {
 // Generate a reply following the user's custom instructions.
 // history: [{fromMe, text}] — last messages of the chat, oldest first.
 export async function generateReply(model, instructions, history, incomingText) {
-  if (!geminiConfigured()) throw new Error('GEMINI_API_KEY is not set on the server.');
+  if (!geminiConfigured()) throw new Error('Gemini API key is not set — paste it in the AI Chatbot card or set GEMINI_API_KEY on the server.');
   const id = modelId(model);
   const contents = (history || [])
     .filter(h => h.text)
