@@ -7,10 +7,19 @@ html[data-theme="dark"]{--bg:#0b141a;--card:#111b21;--text:#e9edef;--muted:#8696
 *{box-sizing:border-box}
 body{font-family:system-ui,sans-serif;margin:0;background:var(--bg);color:var(--text)}
 a{color:var(--green-d)}
-button{background:var(--green);border:0;color:#fff;padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:600;margin:2px}
+button{background:var(--green);border:0;color:#fff;padding:11px 18px;border-radius:8px;cursor:pointer;font-weight:600;margin:2px;font-size:15px}
 button.secondary{background:#111;color:#fff} html[data-theme="dark"] button.secondary{background:#374045}
 button:disabled{background:#9ca3af;cursor:not-allowed}
 button.danger{background:#dc2626}
+button.micbtn{font-size:20px;padding:8px 14px;border-radius:50%}
+button.recbtn{background:#dc2626;border-radius:999px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111b21;color:#e9edef;border:1px solid #374045;padding:12px 18px;border-radius:10px;z-index:99;max-width:90%;box-shadow:0 4px 16px rgba(0,0,0,.4);font-size:14px}
+.toast.err{background:#7f1d1d;border-color:#dc2626;color:#fff}
+.toast.ok{background:#14532d;border-color:#22c55e;color:#fff}
+.recbar{display:flex;align-items:center;gap:10px;background:#7f1d1d;color:#fff;border-radius:10px;padding:8px 12px;margin:6px 0}
+.recbar .recdot{width:12px;height:12px;border-radius:50%;background:#ef4444;animation:blink 1s infinite}
+audio{max-width:100%;width:220px;height:36px}
+.chatbody{background-image:radial-gradient(rgba(255,255,255,.04) 1px,transparent 1px);background-size:18px 18px}
 input,textarea,select{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;margin:6px 0;background:var(--card);color:var(--text)}
 input[type=checkbox]{width:auto}
 .layout{display:flex;min-height:100vh}
@@ -64,6 +73,54 @@ body{overflow-x:hidden}
 .chip{display:inline-block;background:#dcf8e7;color:#065f46;border:1px solid #a7f3d0;border-radius:999px;padding:2px 9px;margin:2px;font-size:12px}
 html[data-theme="dark"] .chip{background:#1f2c34;color:#a7f3d0;border-color:#2c3e46}
 .att-thumb{max-width:120px;max-height:120px;border-radius:8px;vertical-align:middle}
+/* ---- CRM inbox shell (4 columns) ---- */
+.inbox-shell{display:flex;height:640px;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+.rail{width:56px;background:#111b21;flex-shrink:0;display:flex;flex-direction:column;align-items:center;padding:10px 0;gap:6px}
+.railbtn{background:transparent;color:#8696a0;font-size:20px;padding:10px;border-radius:10px;width:44px}
+.railbtn:hover{background:#202c33;color:#fff}
+.railbtn.active{background:#00a884;color:#fff}
+.rail-spacer{flex:1}
+.rail-avatar{width:36px;height:36px;border-radius:50%;background:#00a884;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700}
+.inbox-list{width:300px;border-right:1px solid var(--line);overflow:auto;flex-shrink:0;padding:12px;background:var(--card)}
+.inbox-list-head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.filterbtn{display:flex;justify-content:space-between;width:100%;background:transparent;color:var(--text);text-align:left;padding:8px 10px;border-radius:8px;font-weight:500}
+.filterbtn:hover{background:#f0f2f5} html[data-theme="dark"] .filterbtn:hover{background:#1f2c34}
+.filterbtn.active{background:#dcf8e7;color:#111} html[data-theme="dark"] .filterbtn.active{background:#1f2c34;color:#fff}
+.filterbtn .cnt{background:#e5e7eb;color:#111;border-radius:999px;font-size:11px;padding:1px 7px} html[data-theme="dark"] .filterbtn .cnt{background:#374045;color:#fff}
+.contact-row{display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px;cursor:pointer}
+.contact-row:hover{background:#f0f2f5} html[data-theme="dark"] .contact-row:hover{background:#1f2c34}
+.avatar{width:36px;height:36px;border-radius:50%;background:var(--green-d);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex-shrink:0}
+.chatitem{display:flex;gap:10px;padding:12px 8px;border-bottom:1px solid var(--line);cursor:pointer;border-radius:8px}
+.chatitem.active{background:#dcf8e7} html[data-theme="dark"] .chatitem.active{background:#1f2c34}
+.chatitem .body{flex:1;min-width:0}
+.inbox-thread{flex:1;display:flex;flex-direction:column;min-width:0}
+.inbox-thread .chathead{padding:12px;border-bottom:1px solid var(--line);background:var(--card)}
+.inbox-thread .chatbody{flex:1;overflow:auto;padding:14px}
+.inbox-thread .chatfoot{padding:10px;border-top:1px solid var(--line);background:var(--card)}
+.msgrow{display:flex;gap:8px;align-items:center}
+.msgrow input{flex:1}
+button.square{padding:10px 14px;font-size:18px}
+button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10px 18px;border-radius:10px}
+.inbox-details{width:280px;border-left:1px solid var(--line);overflow:auto;flex-shrink:0;padding:16px;background:var(--card)}
+.inbox-details h3{margin:14px 0 6px;font-size:14px}
+.detail-row{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.detail-row b{text-align:right}
+@media(max-width:768px){
+  .inbox-shell{height:calc(100vh - 220px);min-height:480px}
+  .rail{display:none}
+  .inbox-details{position:fixed;right:0;top:0;bottom:0;z-index:60;width:300px;box-shadow:-4px 0 16px rgba(0,0,0,.3);transform:translateX(105%);transition:transform .25s ease}
+  .inbox-details.open{transform:translateX(0)}
+  .inbox-list{width:100%;border-right:0}
+  .inbox-thread{display:none}
+  .inbox-shell.chat-open .inbox-list{display:none}
+  .inbox-shell.chat-open .inbox-thread{display:flex;flex:1}
+  .backbtn{display:inline-block}
+  .chatwrap{flex-direction:column;height:calc(100vh - 230px);min-height:420px}
+  .chatlist{width:100%;border-right:0}
+  .chatmain{display:none}
+  .chatwrap.chat-open .chatlist{display:none}
+  .chatwrap.chat-open .chatmain{display:flex;flex:1}
+}
 @media(max-width:768px){
   .topbar{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:30}
   .topbar button{margin:0}
@@ -103,6 +160,7 @@ html[data-theme="dark"] .chip{background:#1f2c34;color:#a7f3d0;border-color:#2c3
 <a data-sec="dashboard" class="active"><span class="t">📊 Dashboard</span></a>
 <a data-sec="connections"><span class="t">🔗 Connections</span></a>
 <a data-sec="chat"><span class="t">💬 Live Chat Inbox</span> <span class="n hidden" id="navUnread">0</span></a>
+<a data-sec="files"><span class="t">📁 Files &amp; Media</span></a>
 <a data-sec="contacts"><span class="t">👥 Contacts</span></a>
 <a data-sec="groups"><span class="t">👥 Groups</span></a>
 <a data-sec="createpost"><span class="t">✍️ Create Post</span></a>
@@ -113,6 +171,7 @@ html[data-theme="dark"] .chip{background:#1f2c34;color:#a7f3d0;border-color:#2c3
 <a data-sec="history"><span class="t">📜 Posting History</span></a>
 <a data-sec="quick"><span class="t">⚡ Quick Replies</span></a>
 <a data-sec="automations"><span class="t">🤖 Automations</span></a>
+<a onclick="showSection('automations');setTimeout(()=>{document.getElementById('aiCard')?.scrollIntoView({behavior:'smooth'});},100)"><span class="t">✨ AI Chatbot (Gemini)</span></a>
 <a data-sec="crm"><span class="t">🗂️ Customer CRM</span></a>
 <a data-sec="team"><span class="t">🧑‍🤝‍🧑 Team Inbox</span></a>
 <a data-sec="notifications"><span class="t">🔔 Notifications</span> <span class="n hidden" id="navNotif">0</span></a>
@@ -163,32 +222,77 @@ html[data-theme="dark"] .chip{background:#1f2c34;color:#a7f3d0;border-color:#2c3
 </div>
 </section>
 
-<!-- LIVE CHAT -->
+<!-- LIVE CHAT — 4-column CRM inbox -->
 <section id="sec-chat" class="hidden">
-<h1>Live Chat Inbox</h1>
-<div class="card">
-<div class="row"><input id="chatSearch" placeholder="Search conversations..." oninput="loadConversations()">
-<select id="chatFilter" onchange="loadConversations()"><option value="">All chats</option><option value="unread">Unread</option><option value="individual">Individual</option><option value="group">Groups</option><option value="archived">Archived</option></select></div>
-<div class="chatwrap">
-<div class="chatlist" id="chatList"><p class="muted" style="padding:10px">No conversations yet — messages aane par yahan dikhenge.</p></div>
-<div class="chatmain">
-<div class="chathead"><button class="backbtn secondary" id="chatBackBtn" onclick="backToChatList()">← Back</button> <b id="chatName">Select a chat</b> <span id="chatPresence" class="muted"></span><br><span id="chatTyping" class="muted"></span><span id="chatMeta" class="muted"></span></div>
-<div class="chatbody" id="chatBody"><p class="muted">Koi chat select karein.</p></div>
-<div class="chatfoot">
-<div class="emojirow" id="emojiRow"></div>
-<div id="replyBar" class="hidden muted">Replying to: <span id="replyText"></span> <button class="secondary" onclick="cancelReply()">✕</button></div>
-<textarea id="chatMsg" rows="2" placeholder="Type a message..."></textarea>
-<div class="row" style="align-items:center"><button type="button" class="secondary" onclick="document.getElementById('chatFile').click()">📎 Gallery / File</button><span id="chatAttPreview" class="muted">No file attached</span></div>
-<input type="file" id="chatFile" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" class="hidden" onchange="uploadPicked(this.files[0],'chat','chatAttPreview')">
-<input id="chatAttUrl" placeholder="Attachment URL (optional) — photo / video / PDF / audio ka link">
-<input id="chatAttName" placeholder="Attachment name, e.g. photo.jpg / video.mp4 / file.pdf">
-<div class="row"><button id="chatSendBtn" onclick="sendChatMessage()">Send</button>
-<button class="secondary" onclick="openWaMe()">wa.me</button>
-<select id="quickInsert" onchange="insertQuick(this)"><option value="">⚡ Quick reply...</option></select></div>
-<p id="chatSendResult" class="muted"></p>
-</div></div></div>
-<p class="muted">Ticks: ✓ = sent, ✓✓ = delivered, <span style="color:#53bdeb">✓✓</span> = read — sirf tab jab WhatsApp ne receipt di ho. Agar receipt nahi aayi to sirf "sent" dikhega.</p>
+<div class="inbox-shell">
+  <!-- 1. Far-left slim icon rail -->
+  <div class="rail">
+    <button class="railbtn active" title="Inbox" onclick="railGo('chat')">📥</button>
+    <button class="railbtn" title="Channels (WhatsApp Connections)" onclick="railGo('connections')">🔗</button>
+    <button class="railbtn" title="Drafts (Saved Templates)" onclick="railGo('templates')">📝</button>
+    <button class="railbtn" title="Mentions (Notifications)" onclick="railGo('notifications')">🔔</button>
+    <button class="railbtn" title="Files &amp; Media" onclick="railGo('files')">📁</button>
+    <div class="rail-spacer"></div>
+    <div class="rail-avatar" id="railAvatar" title="You">A</div>
+  </div>
+  <!-- 2. Chat list column -->
+  <div class="inbox-list">
+    <div class="inbox-list-head"><h2 style="margin:0">Inbox</h2><span class="muted" id="inboxUser">You</span></div>
+    <input id="chatSearch" placeholder="Search by chats and people" oninput="loadConversations()">
+    <div class="muted" style="font-size:12px;margin:8px 2px 4px">Conversations</div>
+    <div id="inboxFilters"></div>
+    <div class="muted" style="font-size:12px;margin:10px 2px 4px">Contacts</div>
+    <div id="inboxContacts"><p class="muted">No contacts yet.</p></div>
+    <div id="chatList"><p class="muted" style="padding:10px">No conversations yet — connect WhatsApp and messages will appear here.</p></div>
+  </div>
+  <!-- 3. Chat thread column -->
+  <div class="inbox-thread">
+    <div class="chathead">
+      <button class="backbtn secondary" id="chatBackBtn" onclick="backToChatList()">← Back</button>
+      <span class="avatar" id="chatAvatar">?</span>
+      <span style="cursor:pointer" onclick="toggleDetails()" title="Contact details"><b id="chatName">Select a chat</b></span>
+      <span id="chatPresence" class="muted"></span><br>
+      <span id="chatTyping" class="muted"></span><span id="chatMeta" class="muted"></span>
+      <span style="float:right">
+        <button class="secondary" id="closeChatBtn" onclick="closeCurrentChat()">Move to Closed</button>
+        <button class="secondary" id="assignBtn" onclick="assignCurrentChat()">Not assigned</button>
+      </span>
+    </div>
+    <div class="chatbody" id="chatBody"><p class="muted">Select a chat from the list to start messaging.</p></div>
+    <div class="chatfoot">
+      <div class="emojirow" id="emojiRow"></div>
+      <div id="replyBar" class="hidden muted">Replying to: <span id="replyText"></span> <button class="secondary" onclick="cancelReply()">✕</button></div>
+      <div id="recBar" class="recbar hidden"><span class="recdot"></span> <b>Recording voice...</b> <span id="recTimer">0:00</span> <button class="recbtn" onclick="stopRecording(true)">✓ Send voice</button> <button class="secondary" onclick="stopRecording(false)">Cancel</button></div>
+      <div class="msgrow">
+        <button type="button" class="secondary square" onclick="document.getElementById('chatFile').click()" title="Attach from gallery / files">＋</button>
+        <input type="file" id="chatFile" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" class="hidden" onchange="uploadPicked(this.files[0],'chat','chatAttPreview')">
+        <input id="chatMsg" placeholder="Type your message..." style="margin:0">
+        <button type="button" class="secondary square" onclick="toggleEmojiRow()" title="Emoji">😀</button>
+        <button type="button" class="micbtn secondary" id="micBtn" onclick="startRecording()" title="Record voice message">🎤</button>
+        <button id="chatSendBtn" class="square-send" onclick="sendChatMessage()" disabled title="Connect WhatsApp first">➤</button>
+      </div>
+      <div class="row" style="align-items:center"><span id="chatAttPreview" class="muted">No file attached</span>
+      <select id="quickInsert" onchange="insertQuick(this)"><option value="">⚡ Quick reply...</option></select></div>
+      <input id="chatAttUrl" placeholder="Attachment URL (optional) — photo / video / PDF / audio ka link">
+      <input id="chatAttName" placeholder="Attachment name, e.g. photo.jpg / video.mp4 / file.pdf">
+      <p id="chatSendResult" class="muted"></p>
+    </div>
+  </div>
+  <!-- 4. Contact details column -->
+  <div class="inbox-details" id="inboxDetails">
+    <div id="detailsBody"><p class="muted">Select a chat to see contact details.</p></div>
+  </div>
 </div>
+<p class="muted">Ticks: ✓ = sent, ✓✓ = delivered, <span style="color:#53bdeb">✓✓</span> = read — sirf tab jab WhatsApp ne receipt di ho. Agar receipt nahi aayi to sirf "sent" dikhega.</p>
+<div id="toast" class="toast hidden"></div>
+</section>
+
+<!-- FILES & MEDIA -->
+<section id="sec-files" class="hidden">
+<h1>Files &amp; Media</h1>
+<div class="card"><p class="muted">Gallery / file picker se upload ki gayi files — chat, post ya template se attach ki gayi hain.</p>
+<button class="secondary" onclick="loadUploads()">Refresh</button>
+<div id="uploadsList"><p class="muted">Loading...</p></div></div>
 </section>
 
 <!-- CONTACTS -->
@@ -337,6 +441,22 @@ html[data-theme="dark"] .chip{background:#1f2c34;color:#a7f3d0;border-color:#2c3
 <button class="secondary" onclick="addFollowup()">Add reminder</button>
 <div id="followupList"></div>
 </div>
+<div class="card" id="aiCard"><h3>✨ AI Chatbot (Gemini)</h3>
+<p class="muted">Gemini aapki instructions follow karke customers ko khud reply dega. Pehle keyword rules check hote hain — agar koi rule match na kare to AI reply karta hai.</p>
+<p><b>API key status:</b> <span id="aiKeyStatus">Checking...</span></p>
+<p class="muted">Key server par environment variable <b>GEMINI_API_KEY</b> se aati hai — yahan key kabhi type ya save nahi hoti. Render Dashboard → Environment mein set karein.</p>
+<label><input type="checkbox" id="aiEnabled" style="width:auto"> AI Chatbot ON karein</label>
+<h3>Model — green dot = working, red = not working</h3>
+<p class="muted">Models Google se auto-fetch hote hain aur har ek ko test karke green/red dot lagta hai. Apni marzi se koi bhi model select karein.</p>
+<div id="aiModels"><p class="muted">Loading models...</p></div>
+<h3>Instructions — bot ko batayein customers se kya kehna hai</h3>
+<textarea id="aiInstructions" rows="4" placeholder="Example: You are the support agent of AH Vision Store. Reply politely in Roman Urdu. Share prices only from our store. If you don't know something, say 'Admin se confirm karke batata hun' — never invent prices."></textarea>
+<label><input type="checkbox" id="aiGroups" style="width:auto"> Groups mein bhi AI reply karein</label><br>
+<button class="secondary" onclick="saveAiSettings()">Save AI settings</button> <span id="aiResult" class="muted"></span>
+<h3>Test the bot (WhatsApp ke baghair)</h3>
+<div class="row"><input id="aiTestMsg" placeholder="Customer message, e.g. Price kya hai?"><button class="secondary" onclick="testAi()">Test reply</button></div>
+<div id="aiTestResult" class="muted"></div>
+</div>
 </section>
 
 <!-- CRM -->
@@ -395,11 +515,27 @@ const EMOJIS = ['😀','😂','❤️','👍','🙏','😊','🔥','🎉','👋'
 document.getElementById('emojiRow').innerHTML = EMOJIS.map(e=>'<button onclick="addEmoji(\''+e+'\')">'+e+'</button>').join('');
 function addEmoji(e){ document.getElementById('chatMsg').value += e; }
 function toggleTheme(){ const h=document.documentElement; h.dataset.theme = h.dataset.theme==='dark'?'light':'dark'; localStorage.setItem('wa_theme', h.dataset.theme); }
-if(localStorage.getItem('wa_theme')==='dark') document.documentElement.dataset.theme='dark';
+// Default theme is dark (WhatsApp style) unless the user picked light before.
+if(localStorage.getItem('wa_theme')) document.documentElement.dataset.theme=localStorage.getItem('wa_theme');
+else document.documentElement.dataset.theme='dark';
+let toastTimer=null;
+function showToast(msg, kind){
+  const t=document.getElementById('toast'); if(!t) return;
+  t.textContent=msg; t.className='toast'+(kind==='err'?' err':kind==='ok'?' ok':'');
+  clearTimeout(toastTimer); toastTimer=setTimeout(()=>{ t.classList.add('hidden'); }, 5000);
+}
+// Display name for a chat: real name > phone > "WhatsApp contact ••••" for LID-only chats (LID digits are not a phone number).
+function chatDisplayName(c){
+  if(!c) return 'Unknown chat';
+  if(c.name) return c.name;
+  if(c.phone) return c.phone;
+  if(c.chatId && c.chatId.endsWith('@lid')) return 'WhatsApp contact ••••'+c.chatId.slice(-4);
+  return c.chatId || 'Unknown chat';
+}
 document.querySelectorAll('.sidebar a[data-sec]').forEach(a=>{ a.onclick=()=>{ document.querySelectorAll('.sidebar a[data-sec]').forEach(x=>x.classList.remove('active')); a.classList.add('active'); showSection(a.dataset.sec); if(window.innerWidth<=768) closeSidebar(); }; });
 function toggleSidebar(){ document.getElementById('sidebar').classList.toggle('open'); document.getElementById('overlay').classList.toggle('hidden'); }
 function closeSidebar(){ document.getElementById('sidebar').classList.remove('open'); document.getElementById('overlay').classList.add('hidden'); }
-function backToChatList(){ document.querySelector('.chatwrap').classList.remove('chat-open'); }
+function backToChatList(){ document.querySelector('.inbox-shell').classList.remove('chat-open'); document.getElementById('inboxDetails').classList.remove('open'); }
 let pendingAtt = { chat: null, post: null, tpl: null }; // uploaded files (gallery/file picker) per form
 let campaignsCache = [], groupsScheduleCache = [];
 function groupName(jid){ const g=groupsCache.find(x=>x.jid===jid); return g?g.name:null; }
@@ -434,6 +570,7 @@ function showSection(name){
   if(name==='dashboard') loadDashboard();
   if(name==='connections') loadAccounts();
   if(name==='chat') loadConversations();
+  if(name==='files') loadUploads();
   if(name==='contacts') loadContacts();
   if(name==='groups') loadGroups();
   if(name==='templates') loadTemplates();
@@ -442,7 +579,7 @@ function showSection(name){
   if(name==='scheduler'){ (async()=>{ await loadGroups().catch(()=>{}); loadCampaigns(); })(); }
   if(name==='history') loadHistory();
   if(name==='quick') loadQuick();
-  if(name==='automations'){ loadAutomation(); loadChatbot(); loadAutoReply(); loadFollowups(); }
+  if(name==='automations'){ loadAutomation(); loadChatbot(); loadAutoReply(); loadFollowups(); loadAi(); }
   if(name==='crm') loadCRM();
   if(name==='team'){ loadStaff(); loadTeamChats(); loadActivity(); }
   if(name==='notifications') loadNotifications();
@@ -462,7 +599,7 @@ socket.on('whatsapp:status', d => setStatus(d));
 socket.on('whatsapp:ready', d => { document.getElementById('phoneLine').textContent='Connected: '+(d.phoneNumber||''); });
 socket.on('whatsapp:authenticated', () => { document.getElementById('statusLine').textContent='Linking...'; });
 socket.on('whatsapp:disconnected', () => { document.getElementById('phoneLine').textContent=''; });
-socket.on('whatsapp:message', m => { loadConversations(); if(currentChat===m.chatId) loadChatMessages(); notify('New message', (m.name||m.from)+': '+(m.text||'['+m.type+']')); });
+socket.on('whatsapp:message', m => { loadConversations(); if(currentChat===m.chatId){ loadChatMessages(); renderDetails(); } notify('New message', (m.name||m.from)+': '+(m.text||'['+m.type+']'), m.chatId); });
 socket.on('whatsapp:presence', p => { updatePresenceUI(p); });
 socket.on('whatsapp:typing', t => {
   if(t.chatId===currentChat && t.state!=='paused'){ document.getElementById('chatTyping').innerHTML='<span class="typing"><span></span> <span></span> <span></span></span> '+(t.state==='recording'?'Recording audio...':'Typing...'); setTimeout(()=>{ document.getElementById('chatTyping').textContent=''; }, 6000); }
@@ -470,7 +607,8 @@ socket.on('whatsapp:typing', t => {
 });
 socket.on('whatsapp:notification', n => { notify(n.title||'Notification', n.body||''); loadNotifications(); loadDashboard(); });
 socket.on('whatsapp:receipt', r => { if(currentChat===r.chatId) loadChatMessages(); });
-function notify(title, body){
+function notify(title, body, chatId){
+  if(chatId){ try{ const muted=JSON.parse(localStorage.getItem('wa_muted')||'{}'); if(muted[chatId]) return; }catch(e){} }
   if(document.getElementById('notifSound')?.checked){ try{ const a=new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='); a.play().catch(()=>{}); }catch(e){} }
   if(document.getElementById('notifBrowser')?.checked && 'Notification' in window){ if(Notification.permission==='granted') new Notification(title,{body}); else if(Notification.permission!=='denied') Notification.requestPermission(); }
 }
@@ -491,7 +629,7 @@ function setStatus(d){
   badge.textContent=d.status; badge.className='badge'+(d.status==='CONNECTED'?' connected':d.status==='FAILED'?' failed':'');
   document.getElementById('sideStatus').textContent=d.status+(d.phoneNumber?' • '+d.phoneNumber:'');
   const top=document.getElementById('topStatus'); if(top) top.textContent=d.status;
-  const sendBtn=document.getElementById('chatSendBtn'); if(sendBtn) sendBtn.disabled=d.status!=='CONNECTED';
+  const sendBtn=document.getElementById('chatSendBtn'); if(sendBtn){ sendBtn.disabled=d.status!=='CONNECTED'; sendBtn.title=d.status==='CONNECTED'?'':'Connect WhatsApp first — Send tab kaam karega jab status CONNECTED ho.'; }
   err.classList.add('hidden'); retry.classList.add('hidden');
   if(d.status==='DISCONNECTED'){ line.textContent='Connect button dabayein.'; document.getElementById('qr').innerHTML=''; }
   if(d.status==='INITIALIZING'){ line.innerHTML='<span class="spinner"></span> Starting up, WhatsApp se connect ho raha hai...'; }
@@ -530,28 +668,139 @@ async function loadDashboard(){
   document.getElementById('dueFollowups').innerHTML=due.length?due.map(x=>'<div class="hist"><b>'+x.contactPhone+'</b> — '+x.note+' <span class="muted">'+new Date(x.date).toLocaleString()+'</span> <button class="secondary" onclick="doneFollowup(\''+x.id+'\')">Done</button></div>').join(''):'<p class="muted">No due follow-ups.</p>';
 }
 async function doneFollowup(id){ await plat('/followups/'+id+'/done',{}); loadDashboard(); }
+// ---- CRM inbox: filters, rail, details panel ----
+let currentInboxFilter='all';
+const INBOX_FILTERS=[['new','New'],['all','All'],['assigned','Assigned'],['favourites','Favourites'],['negotiations','Negotiations'],['urgent','Urgent'],['completed','Completed'],['closed','Closed'],['archives','Archives']];
+function railGo(sec){ showSection(sec); document.querySelectorAll('.railbtn').forEach(b=>b.classList.remove('active')); }
+function setInboxFilter(f){ currentInboxFilter=f; loadConversations(); }
+function toggleDetails(){ document.getElementById('inboxDetails').classList.toggle('open'); }
+function toggleEmojiRow(){ const e=document.getElementById('emojiRow'); e.style.display=e.style.display==='none'?'block':'none'; }
+async function closeCurrentChat(){
+  if(!currentChat) return;
+  const c=convsCache.find(x=>x.chatId===currentChat);
+  const toClosed=c?.status!=='closed';
+  const r=await plat('/conversations/'+encodeURIComponent(currentChat)+'/status',{status:toClosed?'closed':'open'});
+  if(r.status){ showToast(toClosed?'Conversation moved to Closed ✓':'Conversation reopened ✓','ok'); loadConversations(); renderDetails(); }
+  else showToast('Error: '+(r.error||''),'err');
+}
+async function assignCurrentChat(){
+  if(!currentChat) return;
+  const c=convsCache.find(x=>x.chatId===currentChat);
+  const staff=(await plat('/staff')).data||[];
+  const names=staff.map(s=>s.name).join(', ');
+  const agent=prompt('Assign to which staff member?'+(names?(' ('+names+')'):'')+' (khali = unassign):', c?.agent||'');
+  if(agent===null) return;
+  const r=await plat('/conversations/'+encodeURIComponent(currentChat)+'/status',{agent:agent.trim()});
+  if(r.status){ showToast(agent.trim()?('Assigned to '+agent.trim()+' ✓'):'Unassigned ✓','ok'); loadConversations(); renderDetails(); }
+  else showToast('Error: '+(r.error||''),'err');
+}
+async function renderDetails(){
+  const el=document.getElementById('detailsBody');
+  if(!currentChat){ el.innerHTML='<p class="muted">Select a chat to see contact details.</p>'; return; }
+  const c=convsCache.find(x=>x.chatId===currentChat);
+  const msgs=(await plat('/conversations/'+encodeURIComponent(currentChat)+'/messages')).data||[];
+  const contact=contactsCache.find(x=>x.phone && c?.phone && x.phone===c.phone) || null;
+  const aiCount=msgs.filter(m=>m.ai).length;
+  const unread=c?.unread||0;
+  const name=chatDisplayName(c);
+  const initial=(name||'?').trim().charAt(0).toUpperCase();
+  const status=c?.status==='closed'?'Closed':c?.status==='blocked'?'Blocked':'Active';
+  el.innerHTML=
+    '<div style="text-align:center"><span class="avatar" style="width:64px;height:64px;font-size:26px">'+initial+'</span><h2 style="margin:8px 0 2px">'+name+'</h2><span class="muted">'+(c?.phone||'')+'</span><br><span class="muted">'+currentChat+'</span></div>'+
+    '<h3>Details</h3>'+
+    '<div class="detail-row"><span>Status</span><b>'+status+'</b></div>'+
+    '<div class="detail-row"><span>Messages in chat</span><b>'+msgs.length+'</b></div>'+
+    '<div class="detail-row"><span>AI replies</span><b>'+aiCount+'</b></div>'+
+    '<div class="detail-row"><span>Last contact</span><b>'+(c?.lastTime?new Date(c.lastTime).toLocaleString():'—')+'</b></div>'+
+    '<div class="detail-row"><span>Subscribed date</span><b>'+(contact?.createdAt?new Date(contact.createdAt).toLocaleDateString():'—')+'</b></div>'+
+    '<div class="detail-row"><span>Tags</span><b>'+(contact?.tags||'—')+'</b></div>'+
+    '<div class="detail-row"><span>Notes</span><b>'+(contact?.notes||'—')+'</b></div>'+
+    '<h3>Notifications</h3>'+
+    (unread?'<div class="hist">🔔 '+unread+' unread message'+(unread>1?'s':'')+' in this chat</div>':'<div class="hist">No unread messages in this chat.</div>')+
+    '<div class="hist">Deals pending: — (no deals tracked yet)</div>'+
+    '<h3>User Settings</h3>'+
+    '<label><input type="checkbox" id="muteChat" style="width:auto" '+(c?.muted?'checked':'')+' onchange="muteCurrentChat(this.checked)"> Mute notifications for this chat</label><br>'+
+    '<button class="secondary" onclick="reportCurrentChat()">Report</button> '+
+    '<button class="danger" onclick="blockCurrentChat()">Block</button>';
+}
+async function muteCurrentChat(muted){
+  if(!currentChat) return;
+  await plat('/conversations/'+encodeURIComponent(currentChat)+'/status',{muted});
+  try{ const m=JSON.parse(localStorage.getItem('wa_muted')||'{}'); if(muted) m[currentChat]=true; else delete m[currentChat]; localStorage.setItem('wa_muted', JSON.stringify(m)); }catch(e){}
+  showToast(muted?'Chat muted 🔕':'Chat unmuted 🔔','ok');
+}
+async function reportCurrentChat(){
+  if(!currentChat) return;
+  const r=await plat('/conversations/'+encodeURIComponent(currentChat)+'/notes',{author:'admin',text:'Reported by admin (spam/abuse review).'});
+  showToast(r.status?'Reported — note added to this chat ✓':'Error: '+(r.error||''), r.status?'ok':'err');
+}
+async function blockCurrentChat(){
+  if(!currentChat) return;
+  if(!confirm('Is contact ko block karein? Chat inbox se hat jayega (Archives mein milega).')) return;
+  const r=await plat('/conversations/'+encodeURIComponent(currentChat)+'/status',{status:'blocked'});
+  if(r.status){ showToast('Contact blocked ✓','ok'); currentChat=null; document.querySelector('.inbox-shell').classList.remove('chat-open'); loadConversations(); renderDetails(); }
+  else showToast('Error: '+(r.error||''),'err');
+}
+// ---- Files & Media ----
+async function loadUploads(){
+  const r=await plat('/uploads'); const list=r.data||[];
+  const d=document.getElementById('uploadsList');
+  if(!list.length){ d.innerHTML='<p class="muted">No files uploaded yet — chat, post ya template se Gallery / File button se upload karein.</p>'; return; }
+  d.innerHTML=list.map(f=>{
+    const isImg=/\.(png|jpe?g|webp|gif)$/i.test(f.name);
+    const isAudio=/\.(mp3|ogg|opus|wav|m4a|webm)$/i.test(f.name);
+    const prev=isImg?'<br><img src="'+f.url+'" class="att-thumb">':isAudio?'<br><audio controls preload="none" src="'+f.url+'"></audio>':'';
+    return '<div class="hist"><b>'+f.name+'</b> — '+Math.round(f.size/1024)+' KB • '+new Date(f.time).toLocaleString()+prev+' <a href="'+f.url+'" target="_blank">Open</a> <button class="secondary" onclick="delUpload(\''+f.name+'\')">Delete</button></div>';
+  }).join('');
+}
+async function delUpload(name){ const r=await plat('/uploads/'+encodeURIComponent(name),null,'DELETE'); if(!r.status) showToast('Error: '+(r.error||''),'err'); loadUploads(); }
 // ---- Chat ----
 async function loadConversations(){
-  const q=document.getElementById('chatSearch').value, f=document.getElementById('chatFilter').value;
-  const r=await plat('/conversations?'+new URLSearchParams({q,filter:f}).toString());
+  const q=document.getElementById('chatSearch').value;
+  const r=await plat('/conversations?'+new URLSearchParams({q,filter:currentInboxFilter}).toString());
   convsCache=r.data||[];
-  const totalUnread=convsCache.reduce((s,c)=>s+(c.unread||0),0);
+  const counts=r.counts||{};
+  document.getElementById('inboxFilters').innerHTML=INBOX_FILTERS.map(([k,label])=>'<button class="filterbtn'+(currentInboxFilter===k?' active':'')+'" onclick="setInboxFilter(\''+k+'\')"><span>'+label+'</span><span class="cnt">'+(counts[k]||0)+'</span></button>').join('');
+  const totalUnread=counts.new||0;
   const nu=document.getElementById('navUnread'); nu.textContent=totalUnread; nu.classList.toggle('hidden', totalUnread===0);
+  // Contacts section (from Contacts CRM)
+  const cd=document.getElementById('inboxContacts');
+  const qs=q.toLowerCase();
+  const clist=contactsCache.filter(c=>(c.name+' '+c.phone).toLowerCase().includes(qs));
+  cd.innerHTML=(clist.slice(0,10).map(c=>{
+    const init=(c.name||c.phone||'?').trim().charAt(0).toUpperCase();
+    return '<div class="contact-row" onclick="openContactChat(\''+c.phone+'\')"><span class="avatar">'+init+'</span><span><b>'+(c.name||c.phone)+'</b><br><span class="muted">'+c.phone+'</span></span></div>';
+  }).join('')||'<p class="muted">No contacts yet.</p>')+'<div class="contact-row" onclick="showSection(\'contacts\')"><span class="avatar" style="background:#374045">＋</span><span><b>Add contacts</b></span></div>';
   const d=document.getElementById('chatList');
-  if(!convsCache.length){ d.innerHTML='<p class="muted" style="padding:10px">No conversations yet.</p>'; return; }
-  d.innerHTML=convsCache.map(c=>'<div class="chatitem'+(currentChat===c.chatId?' active':'')+'" onclick="openChat(\''+encodeURIComponent(c.chatId)+'\')">'+
-    '<span data-presence="'+c.chatId+'">'+presenceDot(c.presence)+'</span><span class="nm">'+(c.pinned?'📌 ':'')+(c.name||c.phone||c.chatId)+'</span>'+(c.unread?'<span class="unreadb">'+c.unread+'</span>':'')+
-    '<div class="pv">'+(c.isGroup?'👥 ':'')+(c.lastMessage||'')+'</div><div class="muted" style="font-size:11px">'+(c.lastTime?new Date(c.lastTime).toLocaleString():'')+(c.agent?' • '+c.agent:'')+'</div></div>').join('');
+  if(!convsCache.length){ d.innerHTML='<p class="muted" style="padding:10px">No conversations yet — connect WhatsApp and messages will appear here.</p>'; return; }
+  d.innerHTML=convsCache.map(c=>{
+    const init=(chatDisplayName(c)||'?').trim().charAt(0).toUpperCase();
+    return '<div class="chatitem'+(currentChat===c.chatId?' active':'')+'" onclick="openChat(\''+encodeURIComponent(c.chatId)+'\')">'+
+    '<span class="avatar">'+init+'</span>'+
+    '<div class="body"><div style="display:flex;justify-content:space-between"><span class="nm"><b>'+(c.pinned?'📌 ':'')+chatDisplayName(c)+'</b></span><span class="muted" style="font-size:11px">'+(c.lastTime?new Date(c.lastTime).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'')+'</span></div>'+
+    '<div style="display:flex;justify-content:space-between;align-items:center"><span class="pv">'+(c.isGroup?'👥 ':'')+(c.lastMessage||'')+'</span>'+(c.unread?'<span class="unreadb">'+c.unread+'</span>':'')+'</div>'+
+    '<div class="muted" style="font-size:11px"><span data-presence="'+c.chatId+'">'+presenceDot(c.presence)+'</span>'+(c.agent?' • '+c.agent:'')+(c.status==='closed'?' • Closed':'')+'</div></div></div>';
+  }).join('');
+}
+function openContactChat(phone){
+  const chatId=cleanPhone(phone)+'@s.whatsapp.net';
+  const c=convsCache.find(x=>x.chatId===chatId);
+  if(c) openChat(encodeURIComponent(chatId));
+  else showToast('Is contact se abhi koi chat nahi — pehle unka message aaye ya Connections se message bhejein.', 'err');
 }
 async function openChat(enc){
   currentChat=decodeURIComponent(enc);
-  document.querySelector('.chatwrap').classList.add('chat-open');
+  document.querySelector('.inbox-shell').classList.add('chat-open');
   const c=convsCache.find(x=>x.chatId===currentChat);
-  document.getElementById('chatName').textContent=(c?.name||c?.phone||currentChat);
+  document.getElementById('chatName').textContent=chatDisplayName(c);
+  document.getElementById('chatAvatar').textContent=(chatDisplayName(c)||'?').trim().charAt(0).toUpperCase();
   document.getElementById('chatMeta').textContent=(c?.isGroup?'Group • ':'')+(c?.phone||'')+(c?.agent?' • Agent: '+c.agent:'');
+  document.getElementById('closeChatBtn').textContent=c?.status==='closed'?'Reopen chat':'Move to Closed';
+  document.getElementById('assignBtn').textContent=c?.agent?('Assigned: '+c.agent):'Not assigned';
   const p=await plat('/presence/'+encodeURIComponent(currentChat));
   updatePresenceUI({chatId:currentChat, ...(p.data||{presence:'unknown'})});
   loadChatMessages();
+  renderDetails();
   plat('/conversations/'+encodeURIComponent(currentChat)+'/read',{}).then(()=>loadConversations());
 }
 function ticks(m){
@@ -568,8 +817,9 @@ async function loadChatMessages(){
   const body=document.getElementById('chatBody');
   if(!msgs.length){ body.innerHTML='<p class="muted">No messages in this chat yet.</p>'; return; }
   body.innerHTML=msgs.map(m=>{
-    let inner='<b>'+(m.fromMe?'You':(m.name||m.from))+'</b><br>'+(m.text||'['+m.type+']');
-    if(m.mediaPath) inner+='<br><a href="'+m.mediaPath+'" target="_blank">📎 Download attachment</a>';
+    let inner='<b>'+(m.fromMe?'You':(m.name||m.from))+'</b>'+(m.ai?' <span class="chip">🤖 AI</span>':'')+'<br>'+(m.text||'['+m.type+']');
+    if(m.type==='audio' && (m.mediaPath || m.media?.url)) inner+='<br><audio controls preload="none" src="'+(m.mediaPath||m.media.url)+'"></audio>';
+    else if(m.mediaPath) inner+='<br><a href="'+m.mediaPath+'" target="_blank">📎 Download attachment</a>';
     else if(m.media?.url) inner+='<br><a href="'+m.media.url+'" target="_blank">📎 Open attachment</a>';
     if(m.reaction) inner+='<br>'+m.reaction;
     return '<div class="bubble'+(m.fromMe?' me':'')+'">'+inner+'<div class="tm">'+new Date(m.time).toLocaleString()+ticks(m)+
@@ -583,16 +833,78 @@ function setReply(id, text){ replyToId=id; document.getElementById('replyBar').c
 function cancelReply(){ replyToId=null; document.getElementById('replyBar').classList.add('hidden'); }
 async function sendChatMessage(){
   if(!currentChat) return;
+  const btn=document.getElementById('chatSendBtn');
   const text=document.getElementById('chatMsg').value;
   const atts=[];
-  if(pendingAtt.chat) atts.push({url:pendingAtt.chat.url, name:pendingAtt.chat.name});
+  if(pendingAtt.chat) atts.push({url:pendingAtt.chat.url, name:pendingAtt.chat.name, voice:!!pendingAtt.chat.voice, type:pendingAtt.chat.voice?'audio':undefined});
   else { const u=document.getElementById('chatAttUrl').value.trim(); if(u) atts.push({url:u, name:document.getElementById('chatAttName').value.trim()||'file'}); }
-  const body={phone:currentChat, message:text, attachments:atts};
-  if(currentChat.endsWith('@g.us')){ body.groupJid=currentChat; delete body.phone; }
+  if(!text.trim() && !atts.length){ showToast('Pehle message likhein ya file/voice attach karein.', 'err'); return; }
+  // Send the chatId as-is — the server resolves @lid chats to the real phone JID.
+  const body={chatId:currentChat, message:text, attachments:atts};
   if(replyToId) body.quotedId=replyToId;
-  const r=await api('/send', body);
-  document.getElementById('chatSendResult').textContent=r.status?'Sent ✓':('Error: '+r.error);
-  if(r.status){ document.getElementById('chatMsg').value=''; document.getElementById('chatAttUrl').value=''; clearAtt('chat','chatAttPreview'); document.getElementById('chatFile').value=''; cancelReply(); loadChatMessages(); loadConversations(); }
+  btn.disabled=true; btn.innerHTML='<span class="spinner"></span> Sending...';
+  document.getElementById('chatSendResult').textContent='Sending...';
+  try{
+    const r=await api('/send', body);
+    if(r.status){
+      document.getElementById('chatSendResult').textContent='Sent ✓';
+      showToast('Message sent ✓', 'ok');
+      document.getElementById('chatMsg').value=''; document.getElementById('chatAttUrl').value=''; clearAtt('chat','chatAttPreview'); document.getElementById('chatFile').value=''; cancelReply(); loadChatMessages(); loadConversations();
+    }else{
+      const err='Send failed: '+(r.error||'Unknown error');
+      document.getElementById('chatSendResult').textContent='❌ '+err;
+      showToast(err, 'err');
+    }
+  }catch(e){
+    document.getElementById('chatSendResult').textContent='❌ Send failed: '+e.message;
+    showToast('Send failed: '+e.message, 'err');
+  }finally{
+    btn.innerHTML='Send'; refresh(); // refresh() re-enables the button only if CONNECTED
+  }
+}
+// ---- Voice messages (in-browser recording) ----
+let mediaRec=null, recChunks=[], recStart=0, recTimerInt=null;
+function pickMime(){
+  const cands=['audio/webm;codecs=opus','audio/webm','audio/ogg;codecs=opus','audio/ogg','audio/mp4'];
+  for(const c of cands){ try{ if(window.MediaRecorder && MediaRecorder.isTypeSupported(c)) return c; }catch(e){} }
+  return '';
+}
+async function startRecording(){
+  if(!currentChat){ showToast('Pehle koi chat select karein.', 'err'); return; }
+  if(!navigator.mediaDevices?.getUserMedia){ showToast('Is browser mein voice recording supported nahi hai.', 'err'); return; }
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    const mime=pickMime();
+    recChunks=[]; mediaRec=new MediaRecorder(stream, mime?{mimeType:mime}:undefined);
+    mediaRec.ondataavailable=e=>{ if(e.data.size) recChunks.push(e.data); };
+    mediaRec.onstop=()=>{ stream.getTracks().forEach(t=>t.stop()); };
+    mediaRec.start(); recStart=Date.now();
+    document.getElementById('recBar').classList.remove('hidden');
+    document.getElementById('micBtn').disabled=true;
+    recTimerInt=setInterval(()=>{ const s=Math.floor((Date.now()-recStart)/1000); document.getElementById('recTimer').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }, 500);
+  }catch(e){ showToast('Mic nahi khula: '+(e.message||'permission denied'), 'err'); }
+}
+async function stopRecording(send){
+  clearInterval(recTimerInt);
+  document.getElementById('recBar').classList.add('hidden');
+  document.getElementById('micBtn').disabled=false;
+  if(!mediaRec) return;
+  const rec=mediaRec; mediaRec=null;
+  if(rec.state!=='inactive') await new Promise(res=>{ rec.onstop=()=>res(); rec.stop(); });
+  if(!send){ recChunks=[]; return; }
+  const mime=rec.mimeType||'audio/webm';
+  const ext=mime.includes('ogg')?'ogg':mime.includes('mp4')?'m4a':'webm';
+  const blob=new Blob(recChunks, {type:mime}); recChunks=[];
+  if(!blob.size){ showToast('Recording khali hai — dobara try karein.', 'err'); return; }
+  try{
+    const fd=new FormData(); fd.append('file', blob, 'voice-note.'+ext);
+    const r=await fetch('/api/platform/upload?tenant='+tenant,{method:'POST',body:fd});
+    const j=await r.json();
+    if(!j.status){ showToast('Voice upload failed: '+(j.error||''), 'err'); return; }
+    pendingAtt.chat={url:j.url, name:j.name, size:j.size, mime:j.mime, voice:true};
+    document.getElementById('chatAttPreview').textContent='🎤 Voice note ready ('+Math.round(j.size/1024)+' KB) — Send dabayein';
+    showToast('Voice note ready — Send dabayein', 'ok');
+  }catch(e){ showToast('Voice upload failed: '+e.message, 'err'); }
 }
 async function reactMsg(id){ const e=prompt('Reaction emoji (e.g. ❤️ 👍 😂):','❤️'); if(e===null) return; const r=await plat('/conversations/'+encodeURIComponent(currentChat)+'/react',{messageId:id, emoji:e}); if(!r.status) alert(r.error||'Reaction not supported here'); loadChatMessages(); }
 async function forwardMsg(id){ const to=prompt('Forward to chatId / phone (e.g. 923176182553@s.whatsapp.net or a group JID):'); if(!to) return; const r=await plat('/messages/forward',{messageId:id, toChatId:to.includes('@')?to:cleanPhone(to)+'@s.whatsapp.net'}); alert(r.status?('Forwarded ✓ ('+(r.data?.forwardedVia||'')+')'):('Error: '+r.error)); }
@@ -707,6 +1019,43 @@ async function loadChatbot(){ const r=await crm('/chatbot'); if(r.data){ documen
 async function saveChatbot(){ const r=await crm('/chatbot',{enabled:document.getElementById('botEnabled').checked,defaultReply:document.getElementById('botDefault').value,rules:botRulesCache}); document.getElementById('botResult').textContent=r.status?'Saved ✓':'Error: '+r.error; }
 async function loadAutoReply(){ const r=await api('/auto-reply'); if(r.data){ document.getElementById('arEnabled').checked=!!r.data.enabled; document.getElementById('arKeyword').value=r.data.keyword||''; document.getElementById('arText').value=r.data.replyText||''; } }
 async function saveAutoReply(){ const r=await api('/auto-reply',{enabled:document.getElementById('arEnabled').checked,keyword:document.getElementById('arKeyword').value,replyText:document.getElementById('arText').value}); document.getElementById('arResult').textContent=r.status?'Saved ✓':('Error: '+r.error); }
+// ---- Gemini AI Chatbot ----
+let aiSelectedModel='';
+async function loadAi(){
+  const s=await plat('/ai/settings'); const d=s.data||{};
+  document.getElementById('aiEnabled').checked=!!d.enabled;
+  document.getElementById('aiInstructions').value=d.instructions||'';
+  document.getElementById('aiGroups').checked=!!d.replyToGroups;
+  aiSelectedModel=d.model||'';
+  document.getElementById('aiKeyStatus').innerHTML=d.configured?'✅ <b>Configured</b> — key server par set hai.':'❌ <b>Not configured</b> — Render Dashboard → Environment mein GEMINI_API_KEY add karein, phir redeploy karein.';
+  const mEl=document.getElementById('aiModels');
+  if(!d.configured){ mEl.innerHTML='<p class="muted">Key set hone ke baad yahan models aayenge.</p>'; return; }
+  mEl.innerHTML='<p class="muted"><span class="spinner"></span> Models Google se fetch ho rahe hain, har ek ko test kiya ja raha hai...</p>';
+  const r=await plat('/ai/models');
+  if(!r.status){ mEl.innerHTML='<p class="muted">Error: '+r.error+'</p>'; return; }
+  const list=(r.data?.models)||[];
+  if(!list.length){ mEl.innerHTML='<p class="muted">Koi model nahi mila.</p>'; return; }
+  mEl.innerHTML=list.map(x=>{
+    const dot=x.working===true?'<span class="dot green"></span>':x.working===false?'<span class="dot red"></span>':'<span class="dot grey"></span>';
+    const st=x.working===true?'Working':x.working===false?('Not working'+(x.error?' — '+x.error:'')):'Not tested';
+    const sel=aiSelectedModel===x.model?' style="border:2px solid var(--green)"':'';
+    return '<div class="hist"'+sel+'>'+dot+'<b>'+x.model+'</b> '+(x.preferred?'⭐':'')+' — '+st+' <button class="secondary" onclick="selectAiModel(\''+x.model+'\')">Select</button></div>';
+  }).join('');
+}
+function selectAiModel(m){ aiSelectedModel=m; showToast('Model selected: '+m+' — Save AI settings dabayein', 'ok'); loadAi(); }
+async function saveAiSettings(){
+  const r=await plat('/ai/settings',{enabled:document.getElementById('aiEnabled').checked,model:aiSelectedModel,instructions:document.getElementById('aiInstructions').value,replyToGroups:document.getElementById('aiGroups').checked});
+  document.getElementById('aiResult').textContent=r.status?'Saved ✓ — bot '+(r.data.enabled?'ON':'OFF')+' • Model: '+(r.data.model||'none'):('Error: '+r.error);
+  if(r.status) showToast('AI settings saved ✓', 'ok'); else showToast('Error: '+r.error, 'err');
+}
+async function testAi(){
+  const msg=document.getElementById('aiTestMsg').value.trim();
+  if(!msg){ showToast('Pehle test message likhein.', 'err'); return; }
+  const el=document.getElementById('aiTestResult');
+  el.innerHTML='<span class="spinner"></span> Gemini reply likh raha hai...';
+  const r=await plat('/ai/test',{message:msg});
+  el.innerHTML=r.status?('<b>Gemini ('+(r.data.model||'')+'):</b><br>'+r.data.reply):('❌ Error: '+r.error);
+}
 async function loadFollowups(){ const r=await plat('/followups'); const list=r.data||[]; document.getElementById('followupList').innerHTML=list.map(f=>'<div class="hist"><b>'+f.contactPhone+'</b> — '+f.note+' <span class="muted">'+new Date(f.date).toLocaleString()+' • '+(f.done?'done':'pending')+'</span> '+(f.done?'':'<button class="secondary" onclick="doneFu(\''+f.id+'\')">Done</button>')+'</div>').join('')||'<p class="muted">No reminders.</p>'; }
 async function addFollowup(){ const r=await plat('/followups',{contactPhone:document.getElementById('fuPhone').value,note:document.getElementById('fuNote').value,date:document.getElementById('fuDate').value}); alert(r.status?'Reminder saved ✓':'Error: '+r.error); loadFollowups(); }
 async function doneFu(id){ await plat('/followups/'+id+'/done',{}); loadFollowups(); }
