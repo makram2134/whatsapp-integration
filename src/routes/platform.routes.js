@@ -1,0 +1,48 @@
+import { Router } from 'express';
+import * as p from '../controllers/platform.controller.js';
+
+const router = Router();
+// Conversations / Live Chat
+router.get('/conversations', p.getConversations);
+router.get('/conversations/:chatId/messages', p.getConversationMessages);
+router.post('/conversations/:chatId/read', p.markRead);
+router.post('/conversations/:chatId/unread', p.markUnread);
+router.post('/conversations/:chatId/pin', p.pinConversation);
+router.post('/conversations/:chatId/archive', p.archiveConversation);
+router.delete('/conversations/:chatId', p.deleteConversation);
+router.post('/conversations/:chatId/notes', p.addNote);
+router.post('/conversations/:chatId/react', p.reactMessage);
+router.post('/conversations/:chatId/transfer', p.transferChat);
+router.post('/messages/forward', p.forwardMessage);
+router.get('/presence/:chatId', p.getPresence);
+router.get('/profile-pic', p.getProfilePic);
+// Templates
+router.get('/templates', p.getTemplates);
+router.post('/templates', p.createTemplate);
+router.delete('/templates/:id', p.deleteTemplate);
+// Recurring
+router.get('/recurring', p.getRecurring);
+router.post('/recurring', p.createRecurring);
+router.post('/recurring/:id/:action', p.setRecurringStatus);
+// Quick replies
+router.get('/quick-replies', p.getQuickReplies);
+router.post('/quick-replies', p.createQuickReply);
+router.delete('/quick-replies/:id', p.deleteQuickReply);
+// Automation + follow-ups
+router.get('/automation', p.getAutomation);
+router.post('/automation', p.setAutomation);
+router.get('/followups', p.getFollowups);
+router.post('/followups', p.createFollowup);
+router.post('/followups/:id/done', p.setFollowupDone);
+// Staff / team / activity
+router.get('/staff', p.getStaff);
+router.post('/staff', p.createStaff);
+router.delete('/staff/:id', p.deleteStaff);
+router.get('/activity', p.getActivityLog);
+// Notifications
+router.get('/notifications', p.getNotifications);
+router.post('/notifications/read', p.markNotificationsRead);
+// Search + analytics
+router.get('/search', p.searchAll);
+router.get('/analytics', p.getPlatformAnalytics);
+export default router;
