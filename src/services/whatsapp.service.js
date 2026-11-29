@@ -337,7 +337,17 @@ export const initializeSession = async (tenantId, forceNew = false) => {
 async function runAiReply(tenantId, sock, m, entry) {
   const id = cleanTenantId(tenantId);
   const ai = db.aiSettings[id];
-  if (!ai?.enabled || !ai.model) return false;
+  if (!ai?.enabled) return false;
+  // No model saved yet? Auto-pick a working one instead of failing silently,
+  // and remember the choice so later messages use it too.
+  let model = ai.model;
+  if (!model) {
+    model = await gemini.pickDefaultModel();
+    if (!model) return false;
+    ai.model = model;
+    persist('aiSettings');
+    logActivity(id, 'gemini-ai', 'ai_model_auto', `No model was saved — auto-selected working model ${model}`);
+  }
   if (entry.type !== 'text' || !entry.text) return false;
   const chatId = m.key.remoteJid;
   if (chatId.endsWith('@g.us') && !ai.replyToGroups) return false;
@@ -349,7 +359,7 @@ async function runAiReply(tenantId, sock, m, entry) {
       .filter(x => x.chatId === chatId && x.id !== entry.id)
       .slice(-10)
       .map(x => ({ fromMe: !!x.fromMe, text: x.text || '' }));
-    const reply = await gemini.generateReply(ai.model, ai.instructions || '', history, entry.text);
+    const reply = await gemini.generateReply(model, ai.instructions || '', history, entry.text);
     const res = await sendToChat(sock, id, chatId, reply);
     const out = {
       id: res?.key?.id || uid(), chatId, from: 'me', fromMe: true, name: '',
