@@ -28,3 +28,12 @@ export const disconnect = async (req, res) => {
   const data = await svc.disconnectSession(tenantOf(req), req.body?.wipeAuth === true);
   res.json({ status: true, data });
 };
+
+export const getMessages = (req, res) => res.json({ status: true, data: svc.getIncomingMessages(tenantOf(req)) });
+
+export const getAutoReply = (req, res) => res.json({ status: true, data: svc.getAutoReply(tenantOf(req)) });
+
+export const setAutoReply = (req, res) => {
+  const data = svc.setAutoReply(tenantOf(req), req.body || {});
+  res.json({ status: true, data });
+};
