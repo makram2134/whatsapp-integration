@@ -1,0 +1,20 @@
+import { Router } from 'express';
+import * as crm from '../controllers/crm.controller.js';
+
+const router = Router();
+router.get('/contacts', crm.getContacts);
+router.post('/contacts', crm.addContact);
+router.delete('/contacts/:id', crm.deleteContact);
+router.post('/contacts/import', crm.importContacts);
+router.get('/campaigns', crm.getCampaigns);
+router.post('/campaigns', crm.createCampaign);
+router.delete('/campaigns/:id', crm.deleteCampaign);
+router.get('/analytics', crm.getAnalytics);
+router.get('/chatbot', crm.getChatbot);
+router.post('/chatbot', crm.setChatbot);
+router.get('/groups', crm.getGroups);
+router.get('/settings', crm.getSettings);
+router.post('/settings', crm.setSettings);
+router.get('/inbox-meta', crm.getInboxMeta);
+router.post('/inbox/:id/assign', crm.assignInbox);
+export default router;
