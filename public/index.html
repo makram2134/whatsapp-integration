@@ -37,6 +37,15 @@ input[type=checkbox]{width:auto}
 .stat b{font-size:20px;display:block}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:5px;vertical-align:middle}
 .dot.green{background:#22c55e}.dot.red{background:#ef4444}.dot.grey{background:#9ca3af}
+/* ON/OFF toggle switch (replaces checkboxes): green pill + ON when on, red pill + OFF when off, white knob slides. Big enough to tap on mobile. */
+.toggle{position:relative;display:inline-block;width:66px;height:30px;border:none;border-radius:999px;background:#ef4444;cursor:pointer;padding:0;flex:none;transition:background .2s;vertical-align:middle}
+.toggle.on{background:#22c55e}
+.toggle .knob{position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.35);transition:left .2s}
+.toggle.on .knob{left:39px}
+.toggle .tlabel{position:absolute;top:50%;transform:translateY(-50%);font-size:11px;font-weight:700;color:#fff;left:31px}
+.toggle.on .tlabel{left:9px}
+.toggle-row{display:flex;align-items:center;gap:10px;margin:8px 0}
+.toggle-row .ttext{font-weight:600}
 .spinner{display:inline-block;width:16px;height:16px;border:3px solid #ddd;border-top-color:var(--green);border-radius:50%;animation:spin 1s linear infinite;vertical-align:-3px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .typing span{width:7px;height:7px;background:var(--muted);border-radius:50%;display:inline-block;animation:blink 1s infinite}
@@ -411,26 +420,26 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <section id="sec-automations" class="hidden">
 <h1>Automations</h1>
 <div class="card">
-<label><input type="checkbox" id="autoEnabled" style="width:auto"> Automation ON karein</label>
+<div class="toggle-row"><button type="button" class="toggle" id="autoEnabled" role="switch" aria-checked="false" onclick="toggleAutoEnabled()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Automation ON karein</span></div>
 <h3>Welcome message (pehli baar message aane par)</h3>
-<label><input type="checkbox" id="welEnabled" style="width:auto"> Welcome ON</label>
+<div class="toggle-row"><button type="button" class="toggle" id="welEnabled" role="switch" aria-checked="false" onclick="toggleWelEnabled()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Welcome ON</span></div>
 <textarea id="welText" rows="2" placeholder="Welcome message"></textarea>
 <h3>Away message (business hours ke bahar)</h3>
-<label><input type="checkbox" id="awayEnabled" style="width:auto"> Away ON</label>
+<div class="toggle-row"><button type="button" class="toggle" id="awayEnabled" role="switch" aria-checked="false" onclick="toggleAwayEnabled()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Away ON</span></div>
 <textarea id="awayText" rows="2" placeholder="Away message"></textarea>
 <div class="row"><input id="bizStart" type="number" min="0" max="23" value="9" placeholder="Start hour"><input id="bizEnd" type="number" min="0" max="23" value="18" placeholder="End hour"></div>
 <p class="muted">Business days: Mon–Fri default. Keyword rules aur default reply — Chatbot section (neeche) mein hain, woh bhi automation ka hissa hain.</p>
 <button class="secondary" onclick="saveAutomation()">Save automation</button> <span id="autoResult" class="muted"></span>
 </div>
 <div class="card"><h3>Chatbot — keyword rules</h3>
-<label><input type="checkbox" id="botEnabled" style="width:auto"> Chatbot ON</label>
+<div class="toggle-row"><button type="button" class="toggle" id="botEnabled" role="switch" aria-checked="false" onclick="toggleBotEnabled()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Chatbot ON</span></div>
 <textarea id="botDefault" rows="2" placeholder="Default reply"></textarea>
 <div id="botRules"></div>
 <div class="row"><input id="ruleKw" placeholder="Keyword, e.g. price"><input id="ruleReply" placeholder="Reply"></div>
 <button class="secondary" onclick="addRule()">Add rule</button>
 <button class="secondary" onclick="saveChatbot()">Save chatbot</button> <span id="botResult" class="muted"></span>
 <h3>Simple auto-reply</h3>
-<label><input type="checkbox" id="arEnabled" style="width:auto"> Auto-reply ON</label>
+<div class="toggle-row"><button type="button" class="toggle" id="arEnabled" role="switch" aria-checked="false" onclick="toggleArEnabled()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Auto-reply ON</span></div>
 <input id="arKeyword" placeholder="Keyword (khali = har message)">
 <textarea id="arText" rows="2" placeholder="Auto-reply message"></textarea>
 <button class="secondary" onclick="saveAutoReply()">Save auto-reply</button> <span id="arResult" class="muted"></span>
@@ -454,13 +463,13 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <button class="secondary" onclick="showAiKeyForm()">Change key</button>
 <button class="secondary" onclick="removeAiKey()">Remove key</button>
 </div>
-<label><input type="checkbox" id="aiEnabled" style="width:auto"> AI Chatbot ON karein</label>
+<div class="toggle-row"><button type="button" class="toggle" id="aiEnabled" role="switch" aria-checked="false" onclick="toggleAiEnabled()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">AI Chatbot ON karein</span></div>
 <h3>Model — green dot = working, red = not working</h3>
 <p class="muted">Models Google se auto-fetch hote hain aur har ek ko test karke green/red dot lagta hai. Apni marzi se koi bhi model select karein.</p>
 <div id="aiModels"><p class="muted">Loading models...</p></div>
 <h3>Instructions — bot ko batayein customers se kya kehna hai</h3>
 <textarea id="aiInstructions" rows="4" placeholder="Example: You are the support agent of AH Vision Store. Reply politely in Roman Urdu. Share prices only from our store. If you don't know something, say 'Admin se confirm karke batata hun' — never invent prices."></textarea>
-<label><input type="checkbox" id="aiGroups" style="width:auto"> Groups mein bhi AI reply karein</label><br>
+<div class="toggle-row"><button type="button" class="toggle" id="aiGroups" role="switch" aria-checked="false" onclick="toggleAiGroups()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Groups mein bhi AI reply karein</span></div>
 <button class="secondary" onclick="saveAiSettings()">Save AI settings</button> <span id="aiResult" class="muted"></span>
 <h3>Test the bot (WhatsApp ke baghair)</h3>
 <div class="row"><input id="aiTestMsg" placeholder="Customer message, e.g. Price kya hai?"><button class="secondary" onclick="testAi()">Test reply</button></div>
@@ -490,8 +499,8 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <section id="sec-notifications" class="hidden">
 <h1>Notifications</h1>
 <div class="card">
-<label><input type="checkbox" id="notifSound" style="width:auto" checked> Sound on new message</label>
-<label><input type="checkbox" id="notifBrowser" style="width:auto"> Browser notifications (allow karein)</label>
+<div class="toggle-row"><button type="button" class="toggle on" id="notifSound" role="switch" aria-checked="true" onclick="toggleNotifSound()"><span class="knob"></span><span class="tlabel">ON</span></button><span class="ttext">Sound on new message</span></div>
+<div class="toggle-row"><button type="button" class="toggle" id="notifBrowser" role="switch" aria-checked="false" onclick="toggleNotifBrowser()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Browser notifications (allow karein)</span></div>
 <button class="secondary" onclick="markNotifRead()">Mark all read</button>
 <div id="notifList"></div>
 </div>
@@ -618,9 +627,18 @@ socket.on('whatsapp:notification', n => { notify(n.title||'Notification', n.body
 socket.on('whatsapp:receipt', r => { if(currentChat===r.chatId) loadChatMessages(); });
 function notify(title, body, chatId){
   if(chatId){ try{ const muted=JSON.parse(localStorage.getItem('wa_muted')||'{}'); if(muted[chatId]) return; }catch(e){} }
-  if(document.getElementById('notifSound')?.checked){ try{ const a=new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='); a.play().catch(()=>{}); }catch(e){} }
-  if(document.getElementById('notifBrowser')?.checked && 'Notification' in window){ if(Notification.permission==='granted') new Notification(title,{body}); else if(Notification.permission!=='denied') Notification.requestPermission(); }
+  if(togOn('notifSound')){ try{ const a=new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA='); a.play().catch(()=>{}); }catch(e){} }
+  if(togOn('notifBrowser') && 'Notification' in window){ if(Notification.permission==='granted') new Notification(title,{body}); else if(Notification.permission!=='denied') Notification.requestPermission(); }
 }
+// Notification toggles are saved in localStorage so they survive reloads.
+function initNotifToggles(){
+  let sound=true, browser=false;
+  try{ const s=localStorage.getItem('wa_notif_sound'); if(s!==null) sound=s==='1'; const b=localStorage.getItem('wa_notif_browser'); if(b!==null) browser=b==='1'; }catch(e){}
+  setToggle(document.getElementById('notifSound'),sound);
+  setToggle(document.getElementById('notifBrowser'),browser);
+}
+function toggleNotifSound(){ const next=!togOn('notifSound'); setToggle(document.getElementById('notifSound'),next); try{ localStorage.setItem('wa_notif_sound',next?'1':'0'); }catch(e){} showToast(next?'Sound ON 🔊':'Sound OFF 🔇','ok'); }
+function toggleNotifBrowser(){ const next=!togOn('notifBrowser'); setToggle(document.getElementById('notifBrowser'),next); try{ localStorage.setItem('wa_notif_browser',next?'1':'0'); }catch(e){} if(next && 'Notification' in window && Notification.permission!=='granted' && Notification.permission!=='denied') Notification.requestPermission(); showToast(next?'Browser notifications ON 🔔':'Browser notifications OFF','ok'); }
 function presenceDot(p){
   if(!p || p.presence==='unknown') return '<span class="dot grey" title="Unknown"></span>';
   if(p.presence==='available') return '<span class="dot green" title="Online"></span>';
@@ -728,15 +746,23 @@ async function renderDetails(){
     (unread?'<div class="hist">🔔 '+unread+' unread message'+(unread>1?'s':'')+' in this chat</div>':'<div class="hist">No unread messages in this chat.</div>')+
     '<div class="hist">Deals pending: — (no deals tracked yet)</div>'+
     '<h3>User Settings</h3>'+
-    '<label><input type="checkbox" id="muteChat" style="width:auto" '+(c?.muted?'checked':'')+' onchange="muteCurrentChat(this.checked)"> Mute notifications for this chat</label><br>'+
+    '<div class="toggle-row"><button type="button" class="toggle'+(c?.muted?' on':'')+'" id="muteChat" role="switch" aria-checked="'+(c?.muted?'true':'false')+'" onclick="toggleMuteChat()"><span class="knob"></span><span class="tlabel">'+(c?.muted?'ON':'OFF')+'</span></button><span class="ttext">Mute notifications for this chat</span></div>'+
     '<button class="secondary" onclick="reportCurrentChat()">Report</button> '+
     '<button class="danger" onclick="blockCurrentChat()">Block</button>';
 }
+function toggleMuteChat(){
+  const el=document.getElementById('muteChat');
+  const next=!(el&&el.classList.contains('on'));
+  setToggle(el,next);
+  muteCurrentChat(next).then(ok=>{ if(!ok) setToggle(el,!next); });
+}
 async function muteCurrentChat(muted){
-  if(!currentChat) return;
-  await plat('/conversations/'+encodeURIComponent(currentChat)+'/status',{muted});
+  if(!currentChat) return false;
+  const r=await plat('/conversations/'+encodeURIComponent(currentChat)+'/status',{muted});
+  if(!r.status){ showToast('Error: '+r.error,'err'); return false; }
   try{ const m=JSON.parse(localStorage.getItem('wa_muted')||'{}'); if(muted) m[currentChat]=true; else delete m[currentChat]; localStorage.setItem('wa_muted', JSON.stringify(m)); }catch(e){}
   showToast(muted?'Chat muted 🔕':'Chat unmuted 🔔','ok');
+  return true;
 }
 async function reportCurrentChat(){
   if(!currentChat) return;
@@ -1019,23 +1045,54 @@ async function loadQuick(){ const r=await plat('/quick-replies'); quickCache=r.d
 async function saveQuick(){ const r=await plat('/quick-replies',{title:document.getElementById('qrTitle').value,text:document.getElementById('qrText').value}); alert(r.status?'Saved ✓':'Error: '+r.error); loadQuick(); }
 async function delQuick(id){ await plat('/quick-replies/'+id,null,'DELETE'); loadQuick(); }
 // ---- Automation / chatbot / followups ----
-async function loadAutomation(){ const r=await plat('/automation'); const a=r.data||{}; document.getElementById('autoEnabled').checked=!!a.enabled; document.getElementById('welEnabled').checked=!!a.welcome?.enabled; document.getElementById('welText').value=a.welcome?.text||''; document.getElementById('awayEnabled').checked=!!a.away?.enabled; document.getElementById('awayText').value=a.away?.text||''; document.getElementById('bizStart').value=a.away?.businessStart??9; document.getElementById('bizEnd').value=a.away?.businessEnd??18; }
-async function saveAutomation(){ const r=await plat('/automation',{enabled:document.getElementById('autoEnabled').checked,welcome:{enabled:document.getElementById('welEnabled').checked,text:document.getElementById('welText').value},away:{enabled:document.getElementById('awayEnabled').checked,text:document.getElementById('awayText').value,businessStart:+document.getElementById('bizStart').value,businessEnd:+document.getElementById('bizEnd').value,days:[1,2,3,4,5]}}); document.getElementById('autoResult').textContent=r.status?'Saved ✓':'Error: '+r.error; }
+async function loadAutomation(){ const r=await plat('/automation'); const a=r.data||{}; setToggle(document.getElementById('autoEnabled'),!!a.enabled); setToggle(document.getElementById('welEnabled'),!!a.welcome?.enabled); document.getElementById('welText').value=a.welcome?.text||''; setToggle(document.getElementById('awayEnabled'),!!a.away?.enabled); document.getElementById('awayText').value=a.away?.text||''; document.getElementById('bizStart').value=a.away?.businessStart??9; document.getElementById('bizEnd').value=a.away?.businessEnd??18; }
+async function saveAutomation(){ const r=await plat('/automation',{enabled:togOn('autoEnabled'),welcome:{enabled:togOn('welEnabled'),text:document.getElementById('welText').value},away:{enabled:togOn('awayEnabled'),text:document.getElementById('awayText').value,businessStart:+document.getElementById('bizStart').value,businessEnd:+document.getElementById('bizEnd').value,days:[1,2,3,4,5]}}); document.getElementById('autoResult').textContent=r.status?'Saved ✓':'Error: '+r.error; return r.status; }
+// Each automation toggle flips and saves at once; flips back if the save fails.
+async function toggleAutoEnabled(){ const el=document.getElementById('autoEnabled'); const next=!togOn('autoEnabled'); setToggle(el,next); if(await saveAutomation()) showToast('Automation '+(next?'ON ✓':'OFF'),'ok'); else setToggle(el,!next); }
+async function toggleWelEnabled(){ const el=document.getElementById('welEnabled'); const next=!togOn('welEnabled'); setToggle(el,next); if(await saveAutomation()) showToast('Welcome message '+(next?'ON ✓':'OFF'),'ok'); else setToggle(el,!next); }
+async function toggleAwayEnabled(){ const el=document.getElementById('awayEnabled'); const next=!togOn('awayEnabled'); setToggle(el,next); if(await saveAutomation()) showToast('Away message '+(next?'ON ✓':'OFF'),'ok'); else setToggle(el,!next); }
 function renderBotRules(){ document.getElementById('botRules').innerHTML=botRulesCache.map((r,i)=>'<div class="hist"><b>'+r.keyword+'</b> → '+r.reply+' <button class="secondary" onclick="delRule('+i+')">Delete</button></div>').join('')||'<p class="muted">No rules yet.</p>'; }
 function addRule(){ const kw=document.getElementById('ruleKw').value.trim(), rp=document.getElementById('ruleReply').value.trim(); if(!kw||!rp) return; botRulesCache.push({keyword:kw,reply:rp}); document.getElementById('ruleKw').value=''; document.getElementById('ruleReply').value=''; renderBotRules(); }
 function delRule(i){ botRulesCache.splice(i,1); renderBotRules(); }
-async function loadChatbot(){ const r=await crm('/chatbot'); if(r.data){ document.getElementById('botEnabled').checked=!!r.data.enabled; document.getElementById('botDefault').value=r.data.defaultReply||''; botRulesCache=r.data.rules||[]; renderBotRules(); } }
-async function saveChatbot(){ const r=await crm('/chatbot',{enabled:document.getElementById('botEnabled').checked,defaultReply:document.getElementById('botDefault').value,rules:botRulesCache}); document.getElementById('botResult').textContent=r.status?'Saved ✓':'Error: '+r.error; }
-async function loadAutoReply(){ const r=await api('/auto-reply'); if(r.data){ document.getElementById('arEnabled').checked=!!r.data.enabled; document.getElementById('arKeyword').value=r.data.keyword||''; document.getElementById('arText').value=r.data.replyText||''; } }
-async function saveAutoReply(){ const r=await api('/auto-reply',{enabled:document.getElementById('arEnabled').checked,keyword:document.getElementById('arKeyword').value,replyText:document.getElementById('arText').value}); document.getElementById('arResult').textContent=r.status?'Saved ✓':('Error: '+r.error); }
+async function loadChatbot(){ const r=await crm('/chatbot'); if(r.data){ setToggle(document.getElementById('botEnabled'),!!r.data.enabled); document.getElementById('botDefault').value=r.data.defaultReply||''; botRulesCache=r.data.rules||[]; renderBotRules(); } }
+async function saveChatbot(){ const r=await crm('/chatbot',{enabled:togOn('botEnabled'),defaultReply:document.getElementById('botDefault').value,rules:botRulesCache}); document.getElementById('botResult').textContent=r.status?'Saved ✓':'Error: '+r.error; return r.status; }
+async function toggleBotEnabled(){ const el=document.getElementById('botEnabled'); const next=!togOn('botEnabled'); setToggle(el,next); if(await saveChatbot()) showToast('Chatbot '+(next?'ON ✓':'OFF'),'ok'); else setToggle(el,!next); }
+async function loadAutoReply(){ const r=await api('/auto-reply'); if(r.data){ setToggle(document.getElementById('arEnabled'),!!r.data.enabled); document.getElementById('arKeyword').value=r.data.keyword||''; document.getElementById('arText').value=r.data.replyText||''; } }
+async function saveAutoReply(){ const r=await api('/auto-reply',{enabled:togOn('arEnabled'),keyword:document.getElementById('arKeyword').value,replyText:document.getElementById('arText').value}); document.getElementById('arResult').textContent=r.status?'Saved ✓':('Error: '+r.error); return r.status; }
+async function toggleArEnabled(){ const el=document.getElementById('arEnabled'); const next=!togOn('arEnabled'); setToggle(el,next); if(await saveAutoReply()) showToast('Auto-reply '+(next?'ON ✓':'OFF'),'ok'); else setToggle(el,!next); }
 // ---- Gemini AI Chatbot ----
+// ---- ON/OFF toggle switches (replace checkboxes) ----
+// A toggle is a <button class="toggle" role="switch">. setToggle renders
+// its state; togOn reads it. Every toggle saves to the server the moment
+// it is tapped — no separate Save needed — and flips back if the save
+// fails, so the switch never shows ON while the server has OFF.
+// ROOT CAUSE of the old "bot OFF" bug: tapping Select on a model called
+// loadAi(), which re-fetched settings from the server and overwrote the
+// form (checkbox back to the stale saved OFF, selection back to the
+// server's empty model) before Save was pressed. Toggles save instantly
+// and loadAi never runs on a row tap, so the state can no longer be
+// clobbered mid-edit.
+function setToggle(el,on){
+  if(!el) return;
+  el.classList.toggle('on',!!on);
+  el.setAttribute('aria-checked',on?'true':'false');
+  const l=el.querySelector('.tlabel'); if(l) l.textContent=on?'ON':'OFF';
+}
+function togOn(id){ const el=document.getElementById(id); return !!(el&&el.classList.contains('on')); }
+
 let aiSelectedModel='';
+// Last saved AI settings from the server. Toggles and model selection
+// update this cache and POST it immediately, so a later Save (instructions
+// text) can never wipe the model or the ON/OFF state.
+let aiSettingsCache={enabled:false,model:'',instructions:'',replyToGroups:false};
 async function loadAi(){
   const s=await plat('/ai/settings'); const d=s.data||{};
-  document.getElementById('aiEnabled').checked=!!d.enabled;
-  document.getElementById('aiInstructions').value=d.instructions||'';
-  document.getElementById('aiGroups').checked=!!d.replyToGroups;
-  aiSelectedModel=d.model||'';
+  aiSettingsCache={enabled:!!d.enabled,model:d.model||'',instructions:d.instructions||'',replyToGroups:!!d.replyToGroups};
+  setToggle(document.getElementById('aiEnabled'),aiSettingsCache.enabled);
+  document.getElementById('aiInstructions').value=aiSettingsCache.instructions;
+  setToggle(document.getElementById('aiGroups'),aiSettingsCache.replyToGroups);
+  aiSelectedModel=aiSettingsCache.model;
+  updateAiStatusLine(aiSettingsCache);
   const src=d.source||null;
   document.getElementById('aiKeyStatus').innerHTML=d.configured?'✅ <b>Configured</b> — key server par set hai.':'❌ <b>Not configured</b> — neeche apni Gemini API key paste karein.';
   const form=document.getElementById('aiKeyForm'), saved=document.getElementById('aiKeySaved');
@@ -1051,19 +1108,109 @@ async function loadAi(){
   }
   const mEl=document.getElementById('aiModels');
   if(!d.configured){ mEl.innerHTML='<p class="muted">Key set hone ke baad yahan models aayenge.</p>'; return; }
-  mEl.innerHTML='<p class="muted"><span class="spinner"></span> Models Google se fetch ho rahe hain, har ek ko test kiya ja raha hai...</p>';
-  const r=await plat('/ai/models');
-  if(!r.status){ mEl.innerHTML='<p class="muted">Error: '+r.error+'</p>'; return; }
-  const list=(r.data?.models)||[];
+  mEl.innerHTML='<p class="muted"><span class="spinner"></span> Models load ho rahe hain...</p>';
+  await renderAiModels();
+}
+// ---- Gemini model list: progressive loading, never a stuck spinner ----
+// The list renders as soon as Google answers; dots fill in from the probe
+// cache, per-row Test, or Test all. If the call takes >15s it is aborted
+// and a Retry button is shown instead of spinning forever.
+let aiModelList=[];
+async function renderAiModels(){
+  const mEl=document.getElementById('aiModels');
+  const ctrl=new AbortController();
+  const to=setTimeout(()=>ctrl.abort(),15000);
+  let r;
+  try {
+    const res=await fetch('/api/platform/ai/models?tenant='+tenant,{signal:ctrl.signal});
+    r=await res.json();
+  } catch(e){ r={status:false,error:'Google se models fetch nahi ho sake (timeout). Retry dabayein.'}; }
+  clearTimeout(to);
+  if(!r.status){ mEl.innerHTML='<p class="muted">❌ Error: '+r.error+'</p><button class="secondary" onclick="renderAiModels()">Retry</button>'; return; }
+  aiModelList=(r.data&&r.data.models)||[];
+  drawAiModels();
+  // Background probes from the server land in the cache — pick them up once.
+  if(aiModelList.some(x=>x.working===null&&x.preferred)){
+    setTimeout(()=>{ if(!document.getElementById('sec-automations').classList.contains('hidden')) refreshAiModelDots(); },6000);
+  }
+}
+function drawAiModels(){
+  const mEl=document.getElementById('aiModels');
+  const list=aiModelList;
   if(!list.length){ mEl.innerHTML='<p class="muted">Koi model nahi mila.</p>'; return; }
-  mEl.innerHTML=list.map(x=>{
+  const unprobed=list.filter(x=>x.working===null).length;
+  mEl.innerHTML='<div class="row" style="margin-bottom:6px"><button class="secondary" onclick="testAllAiModels()" id="aiTestAllBtn">Test all (7 preferred)</button><button class="secondary" onclick="refreshAiModelsList()">Refresh list</button><span class="muted">'+(unprobed?unprobed+' models not tested yet — Test dabayein ya Test all.':'All shown models tested.')+'</span></div>'+
+  list.map(x=>{
     const dot=x.working===true?'<span class="dot green"></span>':x.working===false?'<span class="dot red"></span>':'<span class="dot grey"></span>';
-    const st=x.working===true?'Working':x.working===false?('Not working'+(x.error?' — '+x.error:'')):'Not tested';
+    const st=x.working===true?'Working':x.working===false?('Not working'+(x.error?' — '+x.error:'')):'Not tested yet';
     const sel=aiSelectedModel===x.model?' style="border:2px solid var(--green)"':'';
-    return '<div class="hist"'+sel+'>'+dot+'<b>'+x.model+'</b> '+(x.preferred?'⭐':'')+' — '+st+' <button class="secondary" onclick="selectAiModel(\''+x.model+'\')">Select</button></div>';
+    const testBtn=x.working===null?'<button class="secondary" onclick="event.stopPropagation();probeAiModelRow(\''+x.model+'\',this)">Test</button>':'';
+    return '<div class="hist"'+sel+' style="cursor:pointer" onclick="selectAiModel(\''+x.model+'\')">'+dot+'<b>'+x.model+'</b> '+(x.preferred?'⭐':'')+' — '+st+' <button class="secondary" onclick="event.stopPropagation();selectAiModel(\''+x.model+'\')">Select</button>'+testBtn+'</div>';
   }).join('');
 }
-function selectAiModel(m){ aiSelectedModel=m; showToast('Model selected: '+m+' — Save AI settings dabayein', 'ok'); loadAi(); }
+async function refreshAiModelDots(){
+  const r=await plat('/ai/models');
+  if(r.status&&r.data&&r.data.models){ aiModelList=r.data.models; drawAiModels(); }
+}
+async function refreshAiModelsList(){
+  await plat('/ai/refresh-models',{});
+  renderAiModels();
+}
+async function probeAiModelRow(model,btn){
+  if(btn){ btn.disabled=true; btn.textContent='Testing...'; }
+  const r=await plat('/ai/probe',{model});
+  if(r.status){ const x=aiModelList.find(m=>m.model===model); if(x){ x.working=r.data.working; x.error=r.data.error; } drawAiModels(); }
+  else { showToast('Probe failed: '+r.error,'err'); if(btn){ btn.disabled=false; btn.textContent='Test'; } }
+}
+async function testAllAiModels(){
+  const btn=document.getElementById('aiTestAllBtn'); if(btn){ btn.disabled=true; btn.textContent='Testing...'; }
+  const prefs=aiModelList.filter(x=>x.preferred);
+  for(let i=0;i<prefs.length;i+=4){
+    const chunk=prefs.slice(i,i+4);
+    const results=await Promise.all(chunk.map(x=>plat('/ai/probe',{model:x.model})));
+    results.forEach((r,idx)=>{ if(r.status){ const m=aiModelList.find(y=>y.model===chunk[idx].model); if(m){ m.working=r.data.working; m.error=r.data.error; } } });
+    drawAiModels();
+  }
+  showToast('Preferred models tested ✓','ok');
+}
+// POST the cached AI settings (merged with the current instructions box).
+// Returns the raw response; on success the cache is refreshed from the
+// server so the status line always shows the SAVED state.
+async function postAiSettings(){
+  const body={enabled:aiSettingsCache.enabled,model:aiSettingsCache.model,instructions:document.getElementById('aiInstructions').value,replyToGroups:aiSettingsCache.replyToGroups};
+  const r=await plat('/ai/settings',body);
+  if(r.status){ aiSettingsCache={enabled:!!r.data.enabled,model:r.data.model||'',instructions:r.data.instructions||'',replyToGroups:!!r.data.replyToGroups}; aiSelectedModel=aiSettingsCache.model; }
+  return r;
+}
+function updateAiStatusLine(d){
+  document.getElementById('aiResult').textContent='Saved ✓ — bot '+(d.enabled?'ON':'OFF')+' • Model: '+(d.model||'none');
+}
+// Tapping a model row selects it AND saves it to the server at once
+// (highlight + "Model:" line update immediately). The row's Test button
+// stops propagation so testing never triggers a select.
+async function selectAiModel(m){
+  aiSelectedModel=m; aiSettingsCache.model=m;
+  drawAiModels();
+  const r=await postAiSettings();
+  if(r.status){ updateAiStatusLine(r.data); showToast('Model selected: '+m+' ✓','ok'); }
+  else showToast('Model save nahi hua: '+r.error,'err');
+}
+async function toggleAiEnabled(){
+  const el=document.getElementById('aiEnabled');
+  const next=!togOn('aiEnabled');
+  setToggle(el,next); aiSettingsCache.enabled=next;
+  const r=await postAiSettings();
+  if(r.status){ updateAiStatusLine(r.data); showToast('AI Chatbot '+(next?'ON ✓':'OFF'),'ok'); }
+  else { setToggle(el,!next); aiSettingsCache.enabled=!next; showToast('Save nahi hua: '+r.error,'err'); }
+}
+async function toggleAiGroups(){
+  const el=document.getElementById('aiGroups');
+  const next=!togOn('aiGroups');
+  setToggle(el,next); aiSettingsCache.replyToGroups=next;
+  const r=await postAiSettings();
+  if(r.status){ updateAiStatusLine(r.data); showToast('Group AI reply '+(next?'ON ✓':'OFF'),'ok'); }
+  else { setToggle(el,!next); aiSettingsCache.replyToGroups=!next; showToast('Save nahi hua: '+r.error,'err'); }
+}
 // ---- Gemini API key (paste in the dashboard) ----
 async function saveAiKey(){
   const inp=document.getElementById('aiKeyInput');
@@ -1096,9 +1243,12 @@ async function removeAiKey(){
   else showToast('Error: '+r.error, 'err');
 }
 async function saveAiSettings(){
-  const r=await plat('/ai/settings',{enabled:document.getElementById('aiEnabled').checked,model:aiSelectedModel,instructions:document.getElementById('aiInstructions').value,replyToGroups:document.getElementById('aiGroups').checked});
-  document.getElementById('aiResult').textContent=r.status?'Saved ✓ — bot '+(r.data.enabled?'ON':'OFF')+' • Model: '+(r.data.model||'none'):('Error: '+r.error);
-  if(r.status) showToast('AI settings saved ✓', 'ok'); else showToast('Error: '+r.error, 'err');
+  // Saves the instructions text. The toggle + model come from the cache
+  // (already saved the moment they were tapped), so this can never wipe them.
+  aiSettingsCache.instructions=document.getElementById('aiInstructions').value;
+  const r=await postAiSettings();
+  if(r.status){ updateAiStatusLine(r.data); showToast('AI settings saved ✓','ok'); }
+  else showToast('Error: '+r.error,'err');
 }
 async function testAi(){
   const msg=document.getElementById('aiTestMsg').value.trim();
@@ -1106,7 +1256,7 @@ async function testAi(){
   const el=document.getElementById('aiTestResult');
   el.innerHTML='<span class="spinner"></span> Gemini reply likh raha hai...';
   const r=await plat('/ai/test',{message:msg});
-  el.innerHTML=r.status?('<b>Gemini ('+(r.data.model||'')+'):</b><br>'+r.data.reply):('❌ Error: '+r.error);
+  el.innerHTML=r.status?('<b>Gemini ('+(r.data.model||'')+(r.data.autoSelected?' — auto-selected':'')+'):</b><br>'+r.data.reply):('❌ Error: '+r.error);
 }
 async function loadFollowups(){ const r=await plat('/followups'); const list=r.data||[]; document.getElementById('followupList').innerHTML=list.map(f=>'<div class="hist"><b>'+f.contactPhone+'</b> — '+f.note+' <span class="muted">'+new Date(f.date).toLocaleString()+' • '+(f.done?'done':'pending')+'</span> '+(f.done?'':'<button class="secondary" onclick="doneFu(\''+f.id+'\')">Done</button>')+'</div>').join('')||'<p class="muted">No reminders.</p>'; }
 async function addFollowup(){ const r=await plat('/followups',{contactPhone:document.getElementById('fuPhone').value,note:document.getElementById('fuNote').value,date:document.getElementById('fuDate').value}); alert(r.status?'Reminder saved ✓':'Error: '+r.error); loadFollowups(); }
@@ -1136,5 +1286,5 @@ async function loadAnalytics(){
 async function loadSettings(){ const r=await crm('/settings'); if(r.data){ document.getElementById('gapMin').value=r.data.gapMin; document.getElementById('gapMax').value=r.data.gapMax; } }
 async function saveSettings(){ const r=await crm('/settings',{gapMin:+document.getElementById('gapMin').value,gapMax:+document.getElementById('gapMax').value}); document.getElementById('gapResult').textContent=r.status?('Saved ✓ — random gap '+r.data.gapMin+'–'+r.data.gapMax+' sec'):('Error: '+r.error); }
 // init
-refresh(); loadDashboard(); loadQuick(); loadContacts(); setInterval(refresh,5000);
+refresh(); loadDashboard(); loadQuick(); loadContacts(); initNotifToggles(); setInterval(refresh,5000);
 </script></body></html>
