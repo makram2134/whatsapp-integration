@@ -64,6 +64,39 @@ export const deleteCampaign = (req, res) => {
   res.json({ status: true });
 };
 
+// v5: edit / pause / resume / duplicate / retry a campaign
+export const updateCampaign = (req, res) => {
+  const t = tenantOf(req);
+  const c = (db.campaigns[t] || []).find(x => x.id === req.params.id);
+  if (!c) return res.status(404).json({ status: false, error: 'Campaign not found.' });
+  if (c.status === 'running' || c.status === 'done') return res.status(400).json({ status: false, error: 'Running/finished campaigns cannot be edited.' });
+  if (req.body?.name) c.name = String(req.body.name).slice(0, 100);
+  if (req.body?.message) c.message = String(req.body.message).slice(0, 4000);
+  if (req.body?.scheduledAt) c.scheduledAt = req.body.scheduledAt;
+  if (Array.isArray(req.body?.phones)) c.phones = req.body.phones.map(p => cleanPhone(p)).filter(Boolean);
+  if (Array.isArray(req.body?.groupJids)) c.groupJids = req.body.groupJids;
+  if (req.body?.status === 'paused') c.status = 'paused';
+  if (req.body?.status === 'scheduled' && c.status === 'paused') c.status = 'scheduled';
+  persist('campaigns');
+  res.json({ status: true, data: c });
+};
+export const duplicateCampaign = (req, res) => {
+  const t = tenantOf(req);
+  const c = (db.campaigns[t] || []).find(x => x.id === req.params.id);
+  if (!c) return res.status(404).json({ status: false, error: 'Campaign not found.' });
+  const copy = { ...c, id: uid(), name: c.name + ' (copy)', status: 'scheduled', sent: 0, failed: 0, results: [], createdAt: new Date().toISOString(), finishedAt: null };
+  list(db.campaigns, t).push(copy); persist('campaigns');
+  res.json({ status: true, data: copy });
+};
+export const retryCampaign = (req, res) => {
+  const t = tenantOf(req);
+  const c = (db.campaigns[t] || []).find(x => x.id === req.params.id);
+  if (!c) return res.status(404).json({ status: false, error: 'Campaign not found.' });
+  if (!(c.results || []).some(r => !r.ok)) return res.status(400).json({ status: false, error: 'No failed targets to retry.' });
+  c.status = 'scheduled'; c.scheduledAt = new Date().toISOString(); persist('campaigns');
+  res.json({ status: true, data: c });
+};
+
 // ---- Analytics ----
 export const getAnalytics = (req, res) => res.json({ status: true, data: svc.getAnalytics(tenantOf(req)) });
 
