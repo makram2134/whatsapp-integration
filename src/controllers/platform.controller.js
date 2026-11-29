@@ -1,6 +1,60 @@
-import { db, persist, uid, tenantList, tenantObj, logActivity, pushNotification } from '../services/store.js';
+import fs from 'fs';
+import path from 'path';
+import multer from 'multer';
+import { db, persist, uid, tenantList, tenantObj, logActivity, pushNotification, uploadsDir } from '../services/store.js';
 import * as svc from '../services/whatsapp.service.js';
 import { cleanPhone } from '../services/whatsapp.helpers.js';
+
+// ---- File upload (gallery / file picker) ----
+// Accepts image/*, video/*, audio/*, PDF and common docs, max 25 MB.
+// Stored in data/uploads/ with a unique safe filename; served at /uploads/<file>.
+const ALLOWED_MIME = /^(image|video|audio)\//;
+const ALLOWED_EXT = /\.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|zip)$/i;
+export const uploadMiddleware = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, uploadsDir),
+    filename: (req, file, cb) => {
+      const safe = String(file.originalname || 'file').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80) || 'file';
+      cb(null, Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8) + '_' + safe);
+    },
+  }),
+  limits: { fileSize: 25 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (ALLOWED_MIME.test(file.mimetype || '') || ALLOWED_EXT.test(file.originalname || '')) cb(null, true);
+    else cb(new Error('File type not allowed. Images, videos, audio, PDF and documents only.'));
+  },
+}).single('file');
+
+export const uploadFile = (req, res) => {
+  if (!req.file) return res.status(400).json({ status: false, error: 'No file received. Choose a file first.' });
+  const f = req.file;
+  const data = { url: '/uploads/' + f.filename, name: f.originalname, mime: f.mimetype, size: f.size };
+  res.json({ status: true, ...data, data });
+};
+
+// ---- Groups + their scheduled posts (names, never fake) ----
+// Built from campaigns + the groups cache (filled when connected + "Load my groups").
+// Groups whose name is unknown (cache empty / not fetched) come back with groupName: null.
+export const getGroupsSchedule = (req, res) => {
+  const t = tenantOf(req);
+  const cache = db.groupsCache[t] || [];
+  const nameByJid = {};
+  for (const g of cache) nameByJid[g.jid] = g.name;
+  const camps = db.campaigns[t] || [];
+  const byJid = {};
+  const ensure = (jid) => { if (!byJid[jid]) byJid[jid] = { groupJid: jid, groupName: nameByJid[jid] || null, upcoming: [] }; return byJid[jid]; };
+  for (const c of camps) {
+    if (c.targetType !== 'group' || !Array.isArray(c.groupJids)) continue;
+    if (!['scheduled', 'running', 'paused'].includes(c.status)) continue;
+    for (const jid of c.groupJids) {
+      ensure(jid).upcoming.push({ campaignId: c.id, name: c.name, scheduledAt: c.scheduledAt || null, status: c.status, message: (c.message || '').slice(0, 120) });
+    }
+  }
+  for (const g of cache) ensure(g.jid); // groups with no upcoming posts still listed
+  const out = Object.values(byJid).map(g => ({ ...g, upcoming: g.upcoming.sort((a, b) => new Date(a.scheduledAt || 0) - new Date(b.scheduledAt || 0)) }));
+  out.sort((a, b) => (a.groupName || a.groupJid).localeCompare(b.groupName || b.groupJid));
+  res.json({ status: true, data: out });
+};
 
 const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.body?.tenantId || 'main';
 const list = (map, t) => tenantList(map, t);
