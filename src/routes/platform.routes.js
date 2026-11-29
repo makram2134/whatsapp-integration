@@ -2,6 +2,12 @@ import { Router } from 'express';
 import * as p from '../controllers/platform.controller.js';
 
 const router = Router();
+// Upload + groups schedule
+router.post('/upload', (req, res) => p.uploadMiddleware(req, res, (err) => {
+  if (err) return res.status(400).json({ status: false, error: err.message || 'Upload failed.' });
+  p.uploadFile(req, res);
+}));
+router.get('/groups-schedule', p.getGroupsSchedule);
 // Conversations / Live Chat
 router.get('/conversations', p.getConversations);
 router.get('/conversations/:chatId/messages', p.getConversationMessages);
