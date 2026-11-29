@@ -43,3 +43,54 @@ Proxy wali jagah par `HTTPS_PROXY` set ho to code khud use kar leta hai; VPS par
 2. WhatsApp > Linked Devices > Link a device > QR scan karo
    — ya phone number daal kar pairing code lo
 3. Connected hone par number dikhega, phir Send form se message bhejo
+
+---
+
+## v5 — WhatsApp Business Management Platform (2026-11-29)
+
+Premium dashboard (`/`): sidebar with Dashboard, Connections, Live Chat Inbox, Contacts,
+Groups, Create Post, Scheduler, Templates, Recurring, Scheduled Posts, Posting History,
+Quick Replies, Automations, CRM, Team Inbox, Notifications, Analytics, Settings.
+Dark/light mode, responsive, plain HTML (no React build step).
+
+### New APIs (all under /api/platform, tenant via ?tenant= / X-Tenant-Id)
+- Conversations: GET /conversations (?filter=unread|individual|group|archived&q=), GET /conversations/:chatId/messages, POST .../read, .../unread, .../pin, .../archive, DELETE ... , POST .../notes, POST .../react, POST .../transfer, POST /messages/forward
+- Presence (real only): GET /presence/:chatId → {presence: available|unavailable|unknown, lastSeen}; Socket.IO `whatsapp:presence`, `whatsapp:typing` (composing/recording/paused)
+- Templates: GET/POST/DELETE /templates
+- Recurring: GET/POST /recurring, POST /recurring/:id/pause|resume|cancel
+- Quick replies: GET/POST/DELETE /quick-replies
+- Automation: GET/POST /automation (welcome, away + business hours), GET/POST /followups
+- Staff: GET/POST/DELETE /staff, GET /activity
+- Notifications: GET /notifications, POST /notifications/read; Socket.IO `whatsapp:notification`
+- Search: GET /search?q=&from=&to=&type=
+- Analytics: GET /analytics (accounts, contacts, groups, incoming/outgoing, unread, scheduled/success/failed, daily/weekly/monthly series)
+- Campaigns extended (/api/crm/campaigns): PUT edit/pause/resume, POST /:id/duplicate, POST /:id/retry, per-target results[] on the campaign
+- Sessions: GET /api/whatsapp/sessions (all accounts + status)
+
+### Data model
+JSON-file store in `data/*.json` (no external DB): messages, conversations, templates,
+recurring, quickReplies, staff, notifications, activityLog, followups, automation,
+presence, groupsCache + v4 collections (contacts, campaigns, chatbot, analytics, inbox,
+settings). Messages deduped by WhatsApp message id. Media attachments downloaded to
+`data/uploads/` and served at /uploads/ (best effort). Every tenant's data is separate.
+
+### Scheduler
+30s interval: due campaigns (individual + groups, per-target results, retry only failed)
+and recurring schedules (creates next campaign occurrence, nextRun computed, stops at
+repeatUntil). Scheduled jobs survive restart because they are persisted in data/*.json.
+
+### Baileys honesty notes (real limits)
+- Presence/typing/read receipts: only what WhatsApp actually reports. Most contacts show
+  Unknown; Baileys `presenceSubscribe` is best-effort and WhatsApp often does not deliver
+  presence for non-contacts. Never faked in the UI.
+- Profile pictures: `profilePictureUrl` usually fails (privacy / non-contact) → UI shows
+  initials, no fake photo.
+- Message history: Baileys does not give full chat history sync in this setup
+  (syncFullHistory: false); history is stored from connection time onward only.
+- Forward: the original protobuf is not persisted, so forward re-sends the same
+  text/content as a new message (marked "Forwarded").
+- Reactions: sent via Baileys react; WhatsApp may not display them in all clients.
+- Voice messages: sending a voice note needs an audio file URL (ptt flag); recording
+  in the browser is not implemented.
+- Persistent login: needs a persistent disk (Render Starter + disk). On Free, a restart
+  wipes .wa_sessions and data/ — accounts must re-scan QR.
