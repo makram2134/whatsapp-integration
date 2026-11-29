@@ -39,6 +39,9 @@ export const db = {
   automation: load('automation', {}),  // tenant -> {enabled, welcome:{enabled,text}, away:{enabled,text,businessStart,businessEnd,days}, followupDefault}
   presence: load('presence', {}),      // tenant -> {chatId: {presence, lastSeen, updatedAt}}
   groupsCache: load('groupsCache', {}), // tenant -> [{jid, name, size, updatedAt}]
+  // ---- v5.2 collections ----
+  aiSettings: load('aiSettings', {}),  // tenant -> {enabled, model, instructions, replyToGroups}
+  lidMap: load('lidMap', {}),          // tenant -> {lidChatId: phoneJid} — LID -> phone number mapping learned from incoming messages (remoteJidAlt) so we can reply to LID-only chats
 };
 
 export const persist = (name) => save(name, db[name]);
