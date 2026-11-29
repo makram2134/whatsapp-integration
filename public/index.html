@@ -55,13 +55,50 @@ input[type=checkbox]{width:auto}
 .step{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;margin:6px 0;color:#111}
 .row{display:flex;gap:8px}.row>*{flex:1}
 .hidden{display:none!important}
-@media(max-width:760px){.sidebar{width:64px;padding:8px}.sidebar a span.t{display:none}.sidebar h2{font-size:12px}.chatlist{width:130px}}
+img{max-width:100%;height:auto}
+body{overflow-x:hidden}
+.topbar{display:none}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:40}
+.sideclose{display:none}
+.backbtn{display:none}
+.chip{display:inline-block;background:#dcf8e7;color:#065f46;border:1px solid #a7f3d0;border-radius:999px;padding:2px 9px;margin:2px;font-size:12px}
+html[data-theme="dark"] .chip{background:#1f2c34;color:#a7f3d0;border-color:#2c3e46}
+.att-thumb{max-width:120px;max-height:120px;border-radius:8px;vertical-align:middle}
+@media(max-width:768px){
+  .topbar{display:flex;align-items:center;gap:10px;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:30}
+  .topbar button{margin:0}
+  #hamb{font-size:20px;padding:6px 12px}
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:50;width:250px;transform:translateX(-105%);transition:transform .25s ease;height:100vh}
+  .sidebar.open{transform:translateX(0)}
+  .sidebar a span.t{display:inline}
+  .sidebar h2{font-size:18px}
+  .sideclose{display:block;position:absolute;top:8px;right:8px}
+  .main{padding:12px;max-width:100%}
+  .row{flex-direction:column}
+  .row>*{width:100%}
+  .stat{width:calc(50% - 10px);box-sizing:border-box}
+  .chatwrap{flex-direction:column;height:calc(100vh - 230px);min-height:420px}
+  .chatlist{width:100%;border-right:0}
+  .chatmain{display:none}
+  .chatwrap.chat-open .chatlist{display:none}
+  .chatwrap.chat-open .chatmain{display:flex;flex:1}
+  .backbtn{display:inline-block}
+  .bubble{max-width:88%}
+  button{padding:11px 14px}
+  input,textarea,select{font-size:16px}
+  .chatfoot .row{flex-direction:row;flex-wrap:wrap}
+  .chatfoot .row>*{flex:1;min-width:90px}
+  h1{font-size:22px}
+}
 </style>
 <script src="https://cdn.socket.io/4.8.4/socket.io.min.js"></script>
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 </head><body>
+<div class="topbar"><button id="hamb" onclick="toggleSidebar()" aria-label="Menu">☰</button><b>📱 WA Platform</b><span class="muted" style="margin-left:auto" id="topStatus"></span></div>
+<div class="overlay hidden" id="overlay" onclick="closeSidebar()"></div>
 <div class="layout">
-<nav class="sidebar">
+<nav class="sidebar" id="sidebar">
+<button class="sideclose secondary" onclick="closeSidebar()">✕</button>
 <h2>📱 WA Platform</h2>
 <a data-sec="dashboard" class="active"><span class="t">📊 Dashboard</span></a>
 <a data-sec="connections"><span class="t">🔗 Connections</span></a>
@@ -135,12 +172,14 @@ input[type=checkbox]{width:auto}
 <div class="chatwrap">
 <div class="chatlist" id="chatList"><p class="muted" style="padding:10px">No conversations yet — messages aane par yahan dikhenge.</p></div>
 <div class="chatmain">
-<div class="chathead"><b id="chatName">Select a chat</b> <span id="chatPresence" class="muted"></span><br><span id="chatTyping" class="muted"></span><span id="chatMeta" class="muted"></span></div>
+<div class="chathead"><button class="backbtn secondary" id="chatBackBtn" onclick="backToChatList()">← Back</button> <b id="chatName">Select a chat</b> <span id="chatPresence" class="muted"></span><br><span id="chatTyping" class="muted"></span><span id="chatMeta" class="muted"></span></div>
 <div class="chatbody" id="chatBody"><p class="muted">Koi chat select karein.</p></div>
 <div class="chatfoot">
 <div class="emojirow" id="emojiRow"></div>
 <div id="replyBar" class="hidden muted">Replying to: <span id="replyText"></span> <button class="secondary" onclick="cancelReply()">✕</button></div>
 <textarea id="chatMsg" rows="2" placeholder="Type a message..."></textarea>
+<div class="row" style="align-items:center"><button type="button" class="secondary" onclick="document.getElementById('chatFile').click()">📎 Gallery / File</button><span id="chatAttPreview" class="muted">No file attached</span></div>
+<input type="file" id="chatFile" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" class="hidden" onchange="uploadPicked(this.files[0],'chat','chatAttPreview')">
 <input id="chatAttUrl" placeholder="Attachment URL (optional) — photo / video / PDF / audio ka link">
 <input id="chatAttName" placeholder="Attachment name, e.g. photo.jpg / video.mp4 / file.pdf">
 <div class="row"><button id="chatSendBtn" onclick="sendChatMessage()">Send</button>
@@ -185,6 +224,8 @@ input[type=checkbox]{width:auto}
 <textarea id="postMsg" rows="4" placeholder="Post text..."></textarea>
 <input id="postAttUrl" placeholder="Image / PDF / document URL (optional)">
 <input id="postAttName" placeholder="Attachment name, e.g. offer.jpg / menu.pdf">
+<input type="file" id="postFile" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" class="hidden" onchange="uploadPicked(this.files[0],'post','postAttPreview')">
+<div class="row" style="align-items:center"><button type="button" class="secondary" onclick="document.getElementById('postFile').click()">📎 Gallery / File — photo, video ya PDF attach karein</button><span id="postAttPreview" class="muted">No file attached</span></div>
 <label class="muted">Send to:</label>
 <select id="postTarget" onchange="togglePostTarget()"><option value="individual">Individual numbers</option><option value="group">WhatsApp Groups</option></select>
 <div id="postPhonesWrap"><textarea id="postPhones" rows="3" placeholder="Ek number per line"></textarea><button class="secondary" onclick="fillPostFromContacts()">Use all contacts</button></div>
@@ -211,6 +252,8 @@ input[type=checkbox]{width:auto}
 <input id="tplName" placeholder="Template name, e.g. Daily Marketing Post">
 <textarea id="tplText" rows="3" placeholder="Post text..."></textarea>
 <input id="tplTime" placeholder="Preferred time, e.g. 12:00">
+<input type="file" id="tplFile" accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.txt,.csv" class="hidden" onchange="uploadPicked(this.files[0],'tpl','tplAttPreview')">
+<div class="row" style="align-items:center"><button type="button" class="secondary" onclick="document.getElementById('tplFile').click()">📎 Gallery / File — template ke saath attach karein</button><span id="tplAttPreview" class="muted">No file attached</span></div>
 <button class="secondary" onclick="saveTemplate()">Save template</button>
 <div id="templatesList"></div>
 </div>
@@ -237,6 +280,8 @@ input[type=checkbox]{width:auto}
 <h1>Scheduled Posts</h1>
 <div class="card">
 <select id="schedFilter" onchange="renderScheduled()"><option value="">All</option><option value="scheduled">Upcoming / Pending</option><option value="running">Processing</option><option value="done">Successfully Sent</option><option value="failed">Failed</option><option value="paused">Paused</option></select>
+<select id="schedGroupFilter" onchange="renderScheduled()"><option value="">All groups</option></select>
+<p class="muted">Har post ke neeche uske groups ke naam chips mein dikhte hain. Agar group ka naam nahi dikh raha to Groups section mein "Load my groups" dabayein.</p>
 <div id="scheduledList"></div>
 </div>
 </section>
@@ -351,7 +396,38 @@ document.getElementById('emojiRow').innerHTML = EMOJIS.map(e=>'<button onclick="
 function addEmoji(e){ document.getElementById('chatMsg').value += e; }
 function toggleTheme(){ const h=document.documentElement; h.dataset.theme = h.dataset.theme==='dark'?'light':'dark'; localStorage.setItem('wa_theme', h.dataset.theme); }
 if(localStorage.getItem('wa_theme')==='dark') document.documentElement.dataset.theme='dark';
-document.querySelectorAll('.sidebar a[data-sec]').forEach(a=>{ a.onclick=()=>{ document.querySelectorAll('.sidebar a[data-sec]').forEach(x=>x.classList.remove('active')); a.classList.add('active'); showSection(a.dataset.sec); }; });
+document.querySelectorAll('.sidebar a[data-sec]').forEach(a=>{ a.onclick=()=>{ document.querySelectorAll('.sidebar a[data-sec]').forEach(x=>x.classList.remove('active')); a.classList.add('active'); showSection(a.dataset.sec); if(window.innerWidth<=768) closeSidebar(); }; });
+function toggleSidebar(){ document.getElementById('sidebar').classList.toggle('open'); document.getElementById('overlay').classList.toggle('hidden'); }
+function closeSidebar(){ document.getElementById('sidebar').classList.remove('open'); document.getElementById('overlay').classList.add('hidden'); }
+function backToChatList(){ document.querySelector('.chatwrap').classList.remove('chat-open'); }
+let pendingAtt = { chat: null, post: null, tpl: null }; // uploaded files (gallery/file picker) per form
+let campaignsCache = [], groupsScheduleCache = [];
+function groupName(jid){ const g=groupsCache.find(x=>x.jid===jid); return g?g.name:null; }
+function groupChips(jids){
+  if(!jids || !jids.length) return '<span class="muted">No groups</span>';
+  return jids.map(j=>{ const n=groupName(j); return '<span class="chip">'+(n||j)+'</span>'; }).join(' ');
+}
+function fmtSize(s){ return s?(' ('+Math.round(s/1024)+' KB)'):'';
+}
+async function uploadPicked(file, key, previewId){
+  if(!file) return;
+  const el=document.getElementById(previewId);
+  el.textContent='Uploading...';
+  try{
+    const fd=new FormData(); fd.append('file', file);
+    const r=await fetch('/api/platform/upload?tenant='+tenant,{method:'POST',body:fd});
+    const j=await r.json();
+    if(!j.status){ el.textContent='Upload failed: '+(j.error||''); return; }
+    pendingAtt[key]={url:j.url, name:j.name, size:j.size, mime:j.mime};
+    el.innerHTML=((j.mime||'').startsWith('image/')?'<img src="'+j.url+'" class="att-thumb"> ':'📎 ')+j.name+fmtSize(j.size)+' <button class="secondary" onclick="clearAtt(\''+key+'\',\''+previewId+'\')">✕</button>';
+  }catch(e){ el.textContent='Upload failed: '+e.message; }
+}
+function clearAtt(key, previewId){ pendingAtt[key]=null; document.getElementById(previewId).textContent='No file attached'; }
+async function loadGroupsSchedule(){
+  const r=await plat('/groups-schedule'); groupsScheduleCache=r.data||[];
+  const sel=document.getElementById('schedGroupFilter');
+  if(sel){ const cur=sel.value; sel.innerHTML='<option value="">All groups</option>'+groupsScheduleCache.map(g=>'<option value="'+g.groupJid+'">'+(g.groupName||g.groupJid)+'</option>').join(''); sel.value=cur; }
+}
 function showSection(name){
   document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));
   document.getElementById('sec-'+name).classList.remove('hidden');
@@ -362,7 +438,8 @@ function showSection(name){
   if(name==='groups') loadGroups();
   if(name==='templates') loadTemplates();
   if(name==='recurring') loadRecurring();
-  if(name==='scheduled'||name==='scheduler') loadCampaigns();
+  if(name==='scheduled'){ (async()=>{ await loadGroups().catch(()=>{}); await loadGroupsSchedule(); loadCampaigns(); })(); }
+  if(name==='scheduler'){ (async()=>{ await loadGroups().catch(()=>{}); loadCampaigns(); })(); }
   if(name==='history') loadHistory();
   if(name==='quick') loadQuick();
   if(name==='automations'){ loadAutomation(); loadChatbot(); loadAutoReply(); loadFollowups(); }
@@ -413,6 +490,7 @@ function setStatus(d){
   const badge=document.getElementById('statusBadge'), line=document.getElementById('statusLine'), err=document.getElementById('errorBox'), retry=document.getElementById('retryBtn');
   badge.textContent=d.status; badge.className='badge'+(d.status==='CONNECTED'?' connected':d.status==='FAILED'?' failed':'');
   document.getElementById('sideStatus').textContent=d.status+(d.phoneNumber?' • '+d.phoneNumber:'');
+  const top=document.getElementById('topStatus'); if(top) top.textContent=d.status;
   const sendBtn=document.getElementById('chatSendBtn'); if(sendBtn) sendBtn.disabled=d.status!=='CONNECTED';
   err.classList.add('hidden'); retry.classList.add('hidden');
   if(d.status==='DISCONNECTED'){ line.textContent='Connect button dabayein.'; document.getElementById('qr').innerHTML=''; }
@@ -467,6 +545,7 @@ async function loadConversations(){
 }
 async function openChat(enc){
   currentChat=decodeURIComponent(enc);
+  document.querySelector('.chatwrap').classList.add('chat-open');
   const c=convsCache.find(x=>x.chatId===currentChat);
   document.getElementById('chatName').textContent=(c?.name||c?.phone||currentChat);
   document.getElementById('chatMeta').textContent=(c?.isGroup?'Group • ':'')+(c?.phone||'')+(c?.agent?' • Agent: '+c.agent:'');
@@ -505,14 +584,15 @@ function cancelReply(){ replyToId=null; document.getElementById('replyBar').clas
 async function sendChatMessage(){
   if(!currentChat) return;
   const text=document.getElementById('chatMsg').value;
-  const atts=[]; const u=document.getElementById('chatAttUrl').value.trim();
-  if(u) atts.push({url:u, name:document.getElementById('chatAttName').value.trim()||'file'});
+  const atts=[];
+  if(pendingAtt.chat) atts.push({url:pendingAtt.chat.url, name:pendingAtt.chat.name});
+  else { const u=document.getElementById('chatAttUrl').value.trim(); if(u) atts.push({url:u, name:document.getElementById('chatAttName').value.trim()||'file'}); }
   const body={phone:currentChat, message:text, attachments:atts};
   if(currentChat.endsWith('@g.us')){ body.groupJid=currentChat; delete body.phone; }
   if(replyToId) body.quotedId=replyToId;
   const r=await api('/send', body);
   document.getElementById('chatSendResult').textContent=r.status?'Sent ✓':('Error: '+r.error);
-  if(r.status){ document.getElementById('chatMsg').value=''; document.getElementById('chatAttUrl').value=''; cancelReply(); loadChatMessages(); loadConversations(); }
+  if(r.status){ document.getElementById('chatMsg').value=''; document.getElementById('chatAttUrl').value=''; clearAtt('chat','chatAttPreview'); document.getElementById('chatFile').value=''; cancelReply(); loadChatMessages(); loadConversations(); }
 }
 async function reactMsg(id){ const e=prompt('Reaction emoji (e.g. ❤️ 👍 😂):','❤️'); if(e===null) return; const r=await plat('/conversations/'+encodeURIComponent(currentChat)+'/react',{messageId:id, emoji:e}); if(!r.status) alert(r.error||'Reaction not supported here'); loadChatMessages(); }
 async function forwardMsg(id){ const to=prompt('Forward to chatId / phone (e.g. 923176182553@s.whatsapp.net or a group JID):'); if(!to) return; const r=await plat('/messages/forward',{messageId:id, toChatId:to.includes('@')?to:cleanPhone(to)+'@s.whatsapp.net'}); alert(r.status?('Forwarded ✓ ('+(r.data?.forwardedVia||'')+')'):('Error: '+r.error)); }
@@ -538,13 +618,17 @@ async function loadCRM(){
   d.innerHTML=contactsCache.map(c=>{ const ms=(a.log||[]).filter(l=>l.to===c.phone).length; return '<div class="hist"><b>'+(c.name||c.phone)+'</b> — '+c.phone+' • Tags: '+(c.tags||'-')+' • Notes: '+(c.notes||'-')+' • First contact: '+(c.createdAt?new Date(c.createdAt).toLocaleDateString():'-')+'</div>'; }).join('')||'<p class="muted">No contacts yet.</p>';
 }
 // ---- Groups ----
-async function loadGroups(){ const r=await crm('/groups'); if(!r.status){ document.getElementById('groupList').innerHTML='<p class="muted">Error: '+r.error+'</p>'; return; } groupsCache=r.data||[]; renderGroups(); }
+async function loadGroups(){ const r=await crm('/groups'); if(!r.status){ document.getElementById('groupList').innerHTML='<p class="muted">Error: '+r.error+'</p>'; return; } groupsCache=r.data||[]; await loadGroupsSchedule(); renderGroups(); }
 function renderGroups(){
   const q=(document.getElementById('gSearch')?.value||'').toLowerCase();
   const list=groupsCache.filter(g=>g.name.toLowerCase().includes(q));
   const d=document.getElementById('groupList');
   if(!list.length){ d.innerHTML='<p class="muted">Koi group nahi mila.</p>'; return; }
-  d.innerHTML=list.map(g=>'<div class="hist"><b>'+g.name+'</b> — '+g.size+' members<br><span class="muted">'+g.jid+'</span> <button class="secondary" onclick="openGroupChat(\''+g.jid+'\')">Open chat</button></div>').join('');
+  d.innerHTML=list.map(g=>{
+    const gs=groupsScheduleCache.find(x=>x.groupJid===g.jid);
+    const up=gs&&gs.upcoming.length?('<br><span class="muted">📅 '+gs.upcoming.length+' upcoming scheduled post'+(gs.upcoming.length>1?'s':'')+': <b>'+gs.upcoming[0].name+'</b> — '+(gs.upcoming[0].scheduledAt?new Date(gs.upcoming[0].scheduledAt).toLocaleString():'no date')+'</span>'):'<br><span class="muted">No upcoming scheduled posts</span>';
+    return '<div class="hist"><b>'+g.name+'</b> — '+g.size+' members<br><span class="muted">'+g.jid+'</span>'+up+' <button class="secondary" onclick="openGroupChat(\''+g.jid+'\')">Open chat</button></div>';
+  }).join('');
   const pg=document.getElementById('postGroupList'); if(pg) pg.innerHTML=list.map(g=>'<label><input type="checkbox" class="postGrp" value="'+g.jid+'" style="width:auto"> '+g.name+' ('+g.size+')</label><br>').join('');
 }
 function openGroupChat(jid){ showSection('chat'); openChat(encodeURIComponent(jid)); }
@@ -555,28 +639,37 @@ async function createPost(){
   const target=document.getElementById('postTarget').value;
   const phones=document.getElementById('postPhones').value.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean);
   const groupJids=[...document.querySelectorAll('.postGrp:checked')].map(e=>e.value);
-  const atts=[]; const u=document.getElementById('postAttUrl').value.trim(); if(u) atts.push({url:u,name:document.getElementById('postAttName').value.trim()||'file'});
+  const atts=[];
+  if(pendingAtt.post) atts.push({url:pendingAtt.post.url, name:pendingAtt.post.name});
+  else { const u=document.getElementById('postAttUrl').value.trim(); if(u) atts.push({url:u,name:document.getElementById('postAttName').value.trim()||'file'}); }
   const when=document.getElementById('postWhen').value;
   const body={name:document.getElementById('postName').value,message:document.getElementById('postMsg').value,targetType:target,phones,groupJids,attachments:atts,scheduledAt:when?new Date(when).toISOString():null};
   const r=await crm('/campaigns',body);
   document.getElementById('postResult').textContent=r.status?('Post created ✓ — '+(when?'scheduled for '+when:'sending within 30 sec')):('Error: '+r.error);
   if(r.status && document.getElementById('postSaveTpl').checked){ await plat('/templates',{name:body.name||'Template',text:body.message,attachments:atts,groupJids,preferredTime:when?when.slice(11,16):''}); }
+  if(r.status){ clearAtt('post','postAttPreview'); document.getElementById('postFile').value=''; }
   loadCampaigns();
 }
 async function loadCampaigns(){
-  const r=await crm('/campaigns'); const list=r.data||[];
-  const html=list.length?list.map(c=>'<div class="hist"><b>'+c.name+'</b> — '+c.status+' • '+(c.targetType==='group'?'Groups: '+(c.groupJids||[]).length:'Numbers: '+(c.phones||[]).length)+' • Sent '+c.sent+' / Failed '+c.failed+' • '+(c.scheduledAt?new Date(c.scheduledAt).toLocaleString():'')+
+  const r=await crm('/campaigns'); const list=r.data||[]; campaignsCache=list;
+  const html=list.length?list.map(c=>'<div class="hist"><b>'+c.name+'</b> — '+c.status+' • '+(c.targetType==='group'?('Groups: '+groupChips(c.groupJids)):'Numbers: '+(c.phones||[]).length)+' • Sent '+c.sent+' / Failed '+c.failed+' • '+(c.scheduledAt?new Date(c.scheduledAt).toLocaleString():'')+
     '<br><span class="muted">'+(c.results||[]).map(x=>(x.ok?'✅':'❌')+' '+x.target).join(', ')+'</span>'+
     ' <button class="secondary" onclick="pauseCamp(\''+c.id+'\')">Pause</button> <button class="secondary" onclick="resumeCamp(\''+c.id+'\')">Resume</button> <button class="secondary" onclick="dupCamp(\''+c.id+'\')">Duplicate</button> <button class="secondary" onclick="retryCamp(\''+c.id+'\')">Retry failed</button> <button class="secondary" onclick="editCamp(\''+c.id+'\')">Edit</button> <button class="secondary" onclick="delCamp(\''+c.id+'\')">Delete</button></div>').join(''):'<p class="muted">No campaigns yet.</p>';
   document.getElementById('schedulerList').innerHTML=html;
   renderScheduled(list);
 }
-function renderScheduled(list){
+function renderScheduled(){
   const f=document.getElementById('schedFilter')?.value||'';
+  const gf=document.getElementById('schedGroupFilter')?.value||'';
   const el=document.getElementById('scheduledList'); if(!el) return;
-  const all=list||[];
-  const filtered=f?all.filter(c=>c.status===f):all;
-  el.innerHTML=filtered.length?filtered.map(c=>'<div class="hist"><b>'+c.name+'</b> — '+c.status+'<br><span class="muted">'+(c.message||'').slice(0,120)+'</span><br><span class="muted">Scheduled: '+(c.scheduledAt?new Date(c.scheduledAt).toLocaleString():'-')+' • Sent at: '+(c.finishedAt?new Date(c.finishedAt).toLocaleString():'-')+' • Sent '+c.sent+' / Failed '+c.failed+'</span></div>').join(''):'<p class="muted">No scheduled posts.</p>';
+  let all=campaignsCache;
+  if(f) all=all.filter(c=>c.status===f);
+  if(gf) all=all.filter(c=>c.targetType==='group' && (c.groupJids||[]).includes(gf));
+  const unknownName=all.some(c=>(c.groupJids||[]).some(j=>!groupName(j)));
+  el.innerHTML=all.length?all.map(c=>{
+    const targets=c.targetType==='group'?groupChips(c.groupJids):('<span class="muted">Numbers: '+((c.phones||[]).join(', ')||'-')+'</span>');
+    return '<div class="hist"><b>'+c.name+'</b> — '+c.status+'<br>'+targets+'<br><span class="muted">'+(c.message||'').slice(0,120)+'</span><br><span class="muted">Scheduled: '+(c.scheduledAt?new Date(c.scheduledAt).toLocaleString():'-')+' • Sent at: '+(c.finishedAt?new Date(c.finishedAt).toLocaleString():'-')+' • Sent '+c.sent+' / Failed '+c.failed+'</span></div>';
+  }).join('')+(unknownName?'<p class="muted">Kuch groups ke naam nahi dikh rahe — Groups section mein "Load my groups" dabayein, phir naam aa jayenge.</p>':''):'<p class="muted">No scheduled posts.</p>';
 }
 async function pauseCamp(id){ await crm('/campaigns/'+id,{status:'paused'},'PUT'); loadCampaigns(); }
 async function resumeCamp(id){ await crm('/campaigns/'+id,{status:'scheduled'},'PUT'); loadCampaigns(); }
@@ -586,9 +679,9 @@ async function editCamp(id){ const name=prompt('New name (khali = no change):');
 async function delCamp(id){ await crm('/campaigns/'+id,null,'DELETE'); loadCampaigns(); }
 // ---- Templates ----
 async function loadTemplates(){ const r=await plat('/templates'); const list=r.data||[]; const d=document.getElementById('templatesList'); const sel=document.getElementById('recTpl'); sel.innerHTML=list.map(t=>'<option value="'+t.id+'">'+t.name+'</option>').join(''); if(!list.length){ d.innerHTML='<p class="muted">No templates yet.</p>'; return; } d.innerHTML=list.map(t=>'<div class="hist"><b>'+t.name+'</b> — '+(t.text||'').slice(0,100)+' <span class="muted">Groups: '+(t.groupJids||[]).length+' • Preferred: '+(t.preferredTime||'-')+'</span> <button class="secondary" onclick="useTemplate(\''+t.id+'\')">Use / Schedule</button> <button class="secondary" onclick="delTemplate(\''+t.id+'\')">Delete</button></div>').join(''); }
-async function saveTemplate(){ const r=await plat('/templates',{name:document.getElementById('tplName').value,text:document.getElementById('tplText').value,preferredTime:document.getElementById('tplTime').value}); alert(r.status?'Template saved ✓':'Error: '+r.error); loadTemplates(); }
+async function saveTemplate(){ const atts=pendingAtt.tpl?[{url:pendingAtt.tpl.url,name:pendingAtt.tpl.name}]:[]; const r=await plat('/templates',{name:document.getElementById('tplName').value,text:document.getElementById('tplText').value,preferredTime:document.getElementById('tplTime').value,attachments:atts}); alert(r.status?'Template saved ✓':'Error: '+r.error); if(r.status){ clearAtt('tpl','tplAttPreview'); document.getElementById('tplFile').value=''; } loadTemplates(); }
 async function delTemplate(id){ await plat('/templates/'+id,null,'DELETE'); loadTemplates(); }
-function useTemplate(id){ showSection('createpost'); document.getElementById('postName').value=''; plat('/templates').then(r=>{ const t=(r.data||[]).find(x=>x.id===id); if(!t) return; document.getElementById('postName').value=t.name; document.getElementById('postMsg').value=t.text; if(t.preferredTime){ const d=new Date(); const [h,m]=t.preferredTime.split(':'); d.setHours(+h||12,+m||0); document.getElementById('postWhen').value=d.toISOString().slice(0,16); } }); }
+function useTemplate(id){ showSection('createpost'); document.getElementById('postName').value=''; plat('/templates').then(r=>{ const t=(r.data||[]).find(x=>x.id===id); if(!t) return; document.getElementById('postName').value=t.name; document.getElementById('postMsg').value=t.text; if(t.attachments&&t.attachments[0]){ pendingAtt.post={url:t.attachments[0].url,name:t.attachments[0].name}; document.getElementById('postAttPreview').innerHTML='📎 '+t.attachments[0].name+' (from template) <button class="secondary" onclick="clearAtt(\'post\',\'postAttPreview\')">✕</button>'; } if(t.preferredTime){ const d=new Date(); const [h,m]=t.preferredTime.split(':'); d.setHours(+h||12,+m||0); document.getElementById('postWhen').value=d.toISOString().slice(0,16); } }); }
 // ---- Recurring ----
 async function loadRecurring(){ const r=await plat('/recurring'); const list=r.data||[]; const d=document.getElementById('recurringList'); if(!list.length){ d.innerHTML='<p class="muted">No recurring schedules.</p>'; return; } d.innerHTML=list.map(x=>'<div class="hist"><b>'+x.name+'</b> — '+x.repeat+' at '+x.time+' • '+x.status+' • Next: '+(x.nextRun?new Date(x.nextRun).toLocaleString():'-')+' <button class="secondary" onclick="recAction(\''+x.id+'\',\'pause\')">Pause</button> <button class="secondary" onclick="recAction(\''+x.id+'\',\'resume\')">Resume</button> <button class="secondary" onclick="recAction(\''+x.id+'\',\'cancel\')">Cancel</button></div>').join(''); }
 async function createRecurring(){ const days=document.getElementById('recDays').value.split(',').map(s=>+s.trim()).filter(s=>!isNaN(s)); const r=await plat('/recurring',{templateId:document.getElementById('recTpl').value,targetType:document.getElementById('recTarget').value,phones:document.getElementById('recPhones').value.split(',').map(s=>s.trim()).filter(Boolean),time:document.getElementById('recTime').value,repeat:document.getElementById('recRepeat').value,days,repeatUntil:document.getElementById('recUntil').value||null}); alert(r.status?'Recurring created ✓ — next: '+(r.data?.nextRun||''):('Error: '+r.error)); loadRecurring(); }
