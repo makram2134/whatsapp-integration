@@ -7,4 +7,7 @@ router.post('/connect', ctrl.connect);
 router.post('/pair-code', ctrl.requestPairingCode);
 router.post('/send', ctrl.sendMessage);
 router.post('/disconnect', ctrl.disconnect);
+router.get('/messages', ctrl.getMessages);
+router.get('/auto-reply', ctrl.getAutoReply);
+router.post('/auto-reply', ctrl.setAutoReply);
 export default router;
