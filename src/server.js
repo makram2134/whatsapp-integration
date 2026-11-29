@@ -7,6 +7,7 @@ import whatsappRoutes from './routes/whatsapp.routes.js';
 import crmRoutes from './routes/crm.routes.js';
 import platformRoutes from './routes/platform.routes.js';
 import { reconnectSavedSessions, runDueCampaigns } from './services/whatsapp.service.js';
+import { runWarmupTick } from './services/warmup.service.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = process.env.PORT || 3000;
@@ -22,8 +23,9 @@ app.use('/api/whatsapp', whatsappRoutes);
 app.use('/api/crm', crmRoutes);
 app.use('/api/platform', platformRoutes);
 
-// Campaign scheduler: check every 30s for due campaigns (individuals + groups)
-setInterval(() => { runDueCampaigns().catch(() => {}); }, 30000);
+// Campaign scheduler + warm-up runner: check every 30s for due campaigns
+// (individuals + groups) and for warm-up exchanges between the two accounts.
+setInterval(() => { runDueCampaigns().catch(() => {}); runWarmupTick().catch(() => {}); }, 30000);
 
 const server = http.createServer(app);
 initSocket(server, CORS_ORIGIN);

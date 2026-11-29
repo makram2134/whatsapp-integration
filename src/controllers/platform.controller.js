@@ -4,6 +4,8 @@ import multer from 'multer';
 import { db, persist, uid, tenantList, tenantObj, logActivity, pushNotification, uploadsDir } from '../services/store.js';
 import * as svc from '../services/whatsapp.service.js';
 import { cleanPhone } from '../services/whatsapp.helpers.js';
+import { computeHealth, healthRecommendation } from '../services/health.service.js';
+import * as warmup from '../services/warmup.service.js';
 
 // ---- File upload (gallery / file picker) ----
 // Accepts image/*, video/*, audio/*, PDF and common docs, max 25 MB.
@@ -62,6 +64,29 @@ const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.
 const list = (map, t) => tenantList(map, t);
 
 import * as gemini from '../services/gemini.service.js';
+
+// ---------- WhatsApp Health (v5.6) ----------
+// Per-account score from REAL data only — never invented. No data at all
+// returns hasData:false and the UI says so honestly.
+export const getHealth = (req, res) => {
+  const tenants = [...new Set([...svc.listSessions().map(s => s.tenantId), 'main', 'main2'])];
+  const accounts = tenants.map(t => {
+    const h = computeHealth(t);
+    const st = svc.getStatus(t);
+    return { ...h, status: st.status, phoneNumber: st.phoneNumber, recommendation: healthRecommendation(h) };
+  });
+  res.json({ status: true, data: { accounts } });
+};
+
+// ---------- Warm-Up (v5.6) ----------
+export const getWarmup = (req, res) => {
+  res.json({ status: true, data: warmup.getWarmup() });
+};
+
+export const setWarmup = (req, res) => {
+  const settings = warmup.saveWarmupSettings(req.body || {});
+  res.json({ status: true, data: { settings, state: warmup.getWarmup().state } });
+};
 
 // ---------- Gemini AI Chatbot ----------
 
@@ -127,9 +152,51 @@ export const deleteAiKey = (req, res) => {
   res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource() } });
 };
 
+// ---------- Fixed instruction file (v5.6) ----------
+// .txt only, 200 KB max. Stored at data/ai_instructions.txt (gitignored) and
+// NEVER overwritten by the textarea — the textarea is a separate source.
+export const instrFileMiddleware = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: gemini.INSTR_MAX_BYTES },
+  fileFilter: (req, file, cb) => {
+    if (/\.txt$/i.test(file.originalname || '')) cb(null, true);
+    else cb(new Error('Sirf .txt file attach karein.'));
+  },
+}).single('file');
+
+export const uploadAiInstructionFile = (req, res) => {
+  if (!req.file) return res.status(400).json({ status: false, error: 'No .txt file received.' });
+  const result = gemini.saveInstructionFile(req.file.buffer, req.file.originalname);
+  if (!result.ok) return res.status(400).json({ status: false, error: result.error });
+  res.json({ status: true, data: { instructionFile: result.meta } });
+};
+
+export const deleteAiInstructionFile = (req, res) => {
+  gemini.deleteInstructionFile();
+  res.json({ status: true, data: { instructionFile: gemini.getInstructionFileMeta() } });
+};
+
+// ---------- Conversation memory (v5.6) ----------
+// Per-chat long memory: message count, first/last message date, last 10 messages.
+export const getAiMemory = (req, res) => {
+  const t = tenantOf(req);
+  const chatId = decodeURIComponent(req.params.chatId);
+  const msgs = (db.messages[t] || []).filter(m => m.chatId === chatId).sort((a, b) => new Date(a.time) - new Date(b.time));
+  const last10 = msgs.slice(-10).map(m => ({ time: m.time, fromMe: !!m.fromMe, name: m.name || m.from, text: (m.text || '').slice(0, 300), type: m.type, ai: !!m.ai }));
+  res.json({
+    status: true,
+    data: {
+      chatId, count: msgs.length,
+      firstMessageAt: msgs.length ? msgs[0].time : null,
+      lastMessageAt: msgs.length ? msgs[msgs.length - 1].time : null,
+      last10,
+    },
+  });
+};
+
 export const getAiSettings = (req, res) => {
   const t = tenantOf(req);
-  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), ...(db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false }) } });
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), instructionFile: gemini.getInstructionFileMeta(), ...(db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false }) } });
 };
 
 export const setAiSettings = (req, res) => {
@@ -146,6 +213,7 @@ export const setAiSettings = (req, res) => {
 };
 
 // Test the bot without WhatsApp: type a customer message, get Gemini's reply.
+// Uses the EFFECTIVE instruction (fixed .txt file first + saved textarea).
 // If no model is selected/saved yet, auto-pick a working one (prefer
 // gemini-3-flash-preview, then gemini-3.5-flash-lite, then any cached
 // working model) and say so — never fail with "Select a model first"
@@ -153,7 +221,9 @@ export const setAiSettings = (req, res) => {
 export const testAi = async (req, res) => {
   const t = tenantOf(req);
   const s = db.aiSettings[t] || {};
-  const instructions = req.body?.instructions !== undefined ? String(req.body.instructions) : (s.instructions || '');
+  const instructions = req.body?.instructions !== undefined
+    ? gemini.getEffectiveInstructions(String(req.body.instructions))
+    : gemini.getEffectiveInstructions(s.instructions || '');
   const message = String(req.body?.message || '').slice(0, 2000);
   if (!gemini.geminiConfigured()) return res.status(400).json({ status: false, error: 'Gemini API key is not set — paste it in the AI Chatbot card first.' });
   if (!message) return res.status(400).json({ status: false, error: 'Type a customer message to test.' });

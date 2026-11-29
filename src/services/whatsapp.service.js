@@ -15,6 +15,8 @@ import { emitToTenant } from '../core/socket.js';
 import { cleanTenantId, sessionPath, cleanPhone, chatIdFor, isImageName } from './whatsapp.helpers.js';
 import { db, persist, uid, storeMessage, upsertConversation, pushNotification, logActivity, uploadsDir } from './store.js';
 import * as gemini from './gemini.service.js';
+import { isWarmupChat, warmupReplyAllowed, consumeWarmupTurn, logWarmupMessage } from './warmup.service.js';
+import { healthIsBad } from './health.service.js';
 
 const pinoLogger = pino({ level: 'silent' });
 export const sessions = new Map(); // tenantId -> state object
@@ -129,12 +131,20 @@ export function recordIncoming(tenantId, m) {
     if (db.lidMap[id][chatId] !== altJid) { db.lidMap[id][chatId] = altJid; persist('lidMap'); }
   }
   const sender = m.key?.participant || chatId;
+  // v5.6 warm-up: a message from the OTHER connected account (main <-> main2)
+  // is a warm-up message, never a real customer message.
+  let isWarmupMsg = false;
+  try {
+    const other = id === 'main' ? 'main2' : 'main';
+    const otherPhone = sessions.get(other)?.phoneNumber || null;
+    if (otherPhone && chatId === otherPhone.replace(/[^0-9]/g, '') + '@s.whatsapp.net') isWarmupMsg = true;
+  } catch {}
   const entry = {
     id: m.key?.id || uid(), chatId, from: sender.replace('@s.whatsapp.net', '').replace('@g.us', '').replace('@lid', ''),
     fromMe: !!m.key?.fromMe, name: m.pushName || '', text, type, media,
     time: m.messageTimestamp ? new Date(Number(m.messageTimestamp) * 1000).toISOString() : new Date().toISOString(),
     status: m.key?.fromMe ? 'sent' : 'received', quotedId: quotedId || null, reaction: null,
-    altJid: altJid || null,
+    altJid: altJid || null, warmup: isWarmupMsg,
   };
   const isNew = storeMessage(id, entry);
   if (isNew) touchConversation(id, chatId, entry, !!m.key?.fromMe);
@@ -303,6 +313,15 @@ export const initializeSession = async (tenantId, forceNew = false) => {
         } catch {}
       }
       if (connection === 'close') {
+        // v5.6: every disconnect is logged (last 48h kept) — Health uses the
+        // 24h disconnect count as a real signal. Logged-out wipes the session.
+        try {
+          if (!db.disconnectLog[id]) db.disconnectLog[id] = [];
+          db.disconnectLog[id].push({ time: new Date().toISOString() });
+          const cutoff = Date.now() - 48 * 60 * 60 * 1000;
+          db.disconnectLog[id] = db.disconnectLog[id].filter(d => new Date(d.time || 0).getTime() > cutoff).slice(-200);
+          persist('disconnectLog');
+        } catch {}
         const code = lastDisconnect?.error?.output?.statusCode;
         const loggedOut = code === DisconnectReason.loggedOut;
         if (loggedOut) {
@@ -329,11 +348,17 @@ export const initializeSession = async (tenantId, forceNew = false) => {
   return getStatus(id);
 };
 
-// ---- Gemini AI reply (v5.2) ----
+// ---- Gemini AI reply (v5.2, reworked v5.6) ----
 // Order: keyword rules first, then AI — AI only replies when no rule matched.
 // Guards: one AI reply per incoming message, never to own messages, never to
 // groups unless replyToGroups is on, text messages only. On Gemini failure:
 // no fake fallback reply — the message stays for the human, failure is logged.
+// v5.6: uses the EFFECTIVE instruction (fixed .txt file first + saved textarea
+// + human-style rules), the last 30 messages with dates (long memory), the
+// humaniser (never the same reply twice in a row), and warm-up turn gating —
+// in a warm-up chat the bots only reply while the exchange has turns left.
+const lastAiReplyByChat = new Map(); // tenantId -> Map(chatId -> last reply text)
+
 async function runAiReply(tenantId, sock, m, entry) {
   const id = cleanTenantId(tenantId);
   const ai = db.aiSettings[id];
@@ -354,21 +379,34 @@ async function runAiReply(tenantId, sock, m, entry) {
   if (!aiRepliedIds.has(id)) aiRepliedIds.set(id, new Set());
   if (aiRepliedIds.get(id).has(entry.id)) return false;
   aiRepliedIds.get(id).add(entry.id);
+  // Warm-up chat: only reply while the exchange still has turns left.
+  const warmupChat = isWarmupChat(id, chatId);
+  if (warmupChat && !warmupReplyAllowed(id)) return false;
   try {
+    // Long memory: last 30 messages of this chat, with dates + names,
+    // so the AI remembers what was discussed 2 days ago.
     const history = (db.messages[id] || [])
-      .filter(x => x.chatId === chatId && x.id !== entry.id)
-      .slice(-10)
-      .map(x => ({ fromMe: !!x.fromMe, text: x.text || '' }));
-    const reply = await gemini.generateReply(model, ai.instructions || '', history, entry.text);
+      .filter(x => x.chatId === chatId && x.id !== entry.id && x.text)
+      .slice(-30)
+      .map(x => ({ fromMe: !!x.fromMe, text: x.text || '', time: x.time || null, name: x.fromMe ? '' : (x.name || '') }));
+    const prevMap = lastAiReplyByChat.get(id) || new Map();
+    lastAiReplyByChat.set(id, prevMap);
+    const reply = await gemini.generateReply(model, gemini.getEffectiveInstructions(ai.instructions || ''), history, entry.text, { previousReply: prevMap.get(chatId) || '' });
     const res = await sendToChat(sock, id, chatId, reply);
+    prevMap.set(chatId, reply.trim());
     const out = {
       id: res?.key?.id || uid(), chatId, from: 'me', fromMe: true, name: '',
       text: reply, type: 'text', media: null,
       time: new Date().toISOString(), status: 'sent', quotedId: null, reaction: null, ai: true,
+      warmup: warmupChat,
     };
     storeMessage(id, out);
     touchConversation(id, chatId, out, true);
     emitToTenant(id, 'whatsapp:message', out);
+    if (warmupChat) {
+      consumeWarmupTurn(id);
+      logWarmupMessage(id, id === 'main' ? 'main2' : 'main', reply, 'reply');
+    }
     logActivity(id, 'gemini-ai', 'ai_reply', `To ${chatId}: ${reply.slice(0, 80)}`);
     return true;
   } catch (e) {
@@ -382,6 +420,10 @@ async function runAiReply(tenantId, sock, m, entry) {
 // ---- v5: automation engine (welcome / away / chatbot / Gemini AI) ----
 async function runAutomation(tenantId, sock, m, entry) {
   const id = cleanTenantId(tenantId);
+  // v5.6 warm-up guard: in a warm-up chat (other connected account), no
+  // automation reply at all once the exchange's turns are used up — the two
+  // bots must stop talking, not chat forever.
+  if (isWarmupChat(id, m.key.remoteJid) && !warmupReplyAllowed(id)) return;
   const auto = db.automation[id] || {};
   if (!auto.enabled) {
     // legacy chatbot (v4) still runs when automation master switch is off
@@ -536,7 +578,7 @@ async function sendToChat(sock, tenantId, chatId, text) {
   return sock.sendMessage(sendJid, { text });
 }
 
-export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid, quotedId, chatId: chatIdParam }) => {
+export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid, quotedId, chatId: chatIdParam, warmup = false }) => {
   const id = cleanTenantId(tenantId);
   const state = sessions.get(id);
   if (!state?.sock || state.status !== 'CONNECTED') throw new Error('Not connected. Scan QR first.');
@@ -584,7 +626,7 @@ export const sendMessage = async (tenantId, { phone, message, attachments = [], 
     name: state.pushName || '', text: message || '', type,
     media: att0 ? { url: att0.url, name: att0.name, voice: !!att0.voice } : null,
     time: new Date().toISOString(), status: 'sent', quotedId: quotedId || null, reaction: null,
-    ai: false,
+    ai: false, warmup: !!warmup,
   };
   storeMessage(id, entry);
   touchConversation(id, displayChatId, entry, true);
@@ -690,7 +732,23 @@ export async function runDueCampaigns() {
   for (const tenantId of Object.keys(db.campaigns || {})) {
     const list = db.campaigns[tenantId] || [];
     const connected = sessions.get(tenantId)?.status === 'CONNECTED';
+    // v5.6: Weak/Critical health auto-pauses this account's campaigns —
+    // targets stay pending (never marked failed) until health recovers.
+    if (healthIsBad(tenantId)) {
+      for (const c of list) {
+        if (c.status !== 'scheduled' && c.status !== 'running') continue;
+        c.pausedByHealth = true;
+        if (!c.healthPauseNotified) {
+          c.healthPauseNotified = true;
+          pushNotification(tenantId, 'health', `Campaign "${c.name}" auto-paused`, 'Account health Weak/Critical hai — abhi zyada message mat bhejo. Campaign pending rahega, recover hote hi chalega.');
+          logActivity(tenantId, 'health', 'campaign_auto_pause', `"${c.name}" paused — health Weak/Critical`);
+        }
+      }
+      persist('campaigns');
+      continue;
+    }
     for (const c of list) {
+      if (c.pausedByHealth) { c.pausedByHealth = false; c.healthPauseNotified = false; persist('campaigns'); }
       if (c.status === 'paused' || c.status === 'done' || c.status === 'failed') continue;
       if (c.status !== 'scheduled' && c.status !== 'running') continue;
       if (!connected) continue; // offline: leave everything pending, keep trying later ticks

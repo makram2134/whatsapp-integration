@@ -42,6 +42,9 @@ export const db = {
   // ---- v5.2 collections ----
   aiSettings: load('aiSettings', {}),  // tenant -> {enabled, model, instructions, replyToGroups}
   lidMap: load('lidMap', {}),          // tenant -> {lidChatId: phoneJid} — LID -> phone number mapping learned from incoming messages (remoteJidAlt) so we can reply to LID-only chats
+  // ---- v5.6 collections ----
+  warmup: load('warmup', {}),          // {settings:{...}, state:{date, sentToday, sentThisHour, exchangesToday, nextExchangeAt, exchange, lastNote, log:[]}}
+  disconnectLog: load('disconnectLog', {}), // tenant -> [{time}] — disconnect events (last 48h kept), used by Health
 };
 
 export const persist = (name) => save(name, db[name]);
@@ -58,11 +61,21 @@ export function tenantObj(map, tenant) {
 }
 
 // Deduped message store. Returns true if it was new.
+// v5.6: per-chat long memory — keep the last 100 messages of every chat
+// (older ones of that chat are dropped) so Gemini can remember a chat from
+// 2 days ago. The global cap stays 5000.
 export function storeMessage(tenant, msg) {
   const list = tenantList(db.messages, tenant);
   if (msg.id && list.some(m => m.id === msg.id)) return false;
   list.push(msg);
   if (list.length > 5000) list.splice(0, list.length - 5000);
+  const chatMsgs = list.filter(m => m.chatId === msg.chatId);
+  if (chatMsgs.length > 100) {
+    let excess = chatMsgs.length - 100;
+    for (let i = 0; i < list.length && excess > 0; i++) {
+      if (list[i].chatId === msg.chatId) { list.splice(i, 1); i--; excess--; }
+    }
+  }
   persist('messages');
   return true;
 }

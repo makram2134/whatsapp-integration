@@ -14,9 +14,19 @@ router.post('/ai/probe', p.probeAiModel);
 router.post('/ai/refresh-models', p.refreshAiModels);
 router.post('/ai/key', p.saveAiKey);
 router.delete('/ai/key', p.deleteAiKey);
+router.post('/ai/instructions-file', (req, res) => p.instrFileMiddleware(req, res, (err) => {
+  if (err) return res.status(400).json({ status: false, error: err.message || 'Upload failed.' });
+  p.uploadAiInstructionFile(req, res);
+}));
+router.delete('/ai/instructions-file', p.deleteAiInstructionFile);
+router.get('/ai/memory/:chatId', p.getAiMemory);
 router.get('/ai/settings', p.getAiSettings);
 router.post('/ai/settings', p.setAiSettings);
 router.post('/ai/test', p.testAi);
+// Health + Warm-Up (v5.6)
+router.get('/health', p.getHealth);
+router.get('/warmup', p.getWarmup);
+router.post('/warmup', p.setWarmup);
 // Conversations / Live Chat
 router.get('/conversations', p.getConversations);
 router.post('/conversations/:chatId/status', p.setConversationStatus);

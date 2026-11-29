@@ -223,6 +223,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <a data-sec="dashboard" class="active"><span class="t">📊 Dashboard</span></a>
 <a data-sec="connections"><span class="t">🔗 WhatsApp Connections</span></a>
 <a data-sec="chat"><span class="t">💬 Live Chat Inbox</span> <span class="n hidden" id="navUnread">0</span></a>
+<a data-sec="warmup"><span class="t">🔥 Warm-Up</span></a>
 <a data-sec="files"><span class="t">📁 Files &amp; Media</span></a>
 <a data-sec="contacts"><span class="t">👥 Contacts</span></a>
 <a data-sec="groups"><span class="t">👥 Groups</span></a>
@@ -257,6 +258,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
   <div class="dash-card"><div class="lbl">👥 Total Groups</div><div class="num" id="dcGroups">—</div><div class="sub" id="dcGroupsSub"></div></div>
   <div class="dash-card"><div class="lbl">✉️ Unread Messages</div><div class="num" id="dcUnread">—</div><div class="sub" id="dcUnreadSub"></div></div>
 </div>
+<div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">💚 WhatsApp Health</h3><button class="secondary" onclick="showSection('warmup')">🔥 Warm-Up</button></div><div id="healthBanner"></div><div id="healthCards"><p class="muted">Loading…</p></div><p class="muted" style="font-size:12px">Health sirf asal data se banti hai — sends, failures, disconnects, warm-up. Koi score fake nahi hota; data na ho to "No data yet" dikhega.</p></div>
 <div class="dash-grid">
   <div class="card"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><h3 style="margin:0">📈 Messaging Activity</h3><div class="chartbtns"><button data-days="7" class="active" onclick="setChartRange(7,this)">7D</button><button data-days="30" onclick="setChartRange(30,this)">30D</button><button data-days="90" onclick="setChartRange(90,this)">90D</button></div></div><p class="muted" style="font-size:12px"><span style="color:#22c55e">— Incoming</span> &nbsp; <span style="color:#2563eb">— Outgoing</span></p><div id="activityChart"><p class="muted">Loading…</p></div></div>
   <div class="card"><h3 style="margin-top:0">📶 Connection Status</h3><div class="donut-wrap"><div id="connDonut"></div><div class="legend" id="connLegend"></div></div></div>
@@ -308,6 +310,26 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <button class="secondary" onclick="doPair()">Get pairing code</button>
 <p class="muted">Code WhatsApp &gt; Linked Devices &gt; Link with phone number mein daalein.</p>
 </div>
+</section>
+
+<!-- WARM-UP (v5.6) -->
+<section id="sec-warmup" class="hidden">
+<h1>🔥 Warm-Up — Do Accounts, Aapas Mein Baat</h1>
+<p class="muted">Do WhatsApp accounts (Account 1 = main, Account 2 = main2) aapas mein baat karke warm-up hote hain — dono ke chatbot ek doosre ko reply karte hain, random gap ke saath. <b>Warm-up messages sirf in do accounts ke beech mein jate hain — kabhi kisi real contact ko nahi.</b></p>
+<div class="dash-grid">
+  <div class="card"><h3 style="margin-top:0">Account 1 — main</h3><div id="wuAccA"><p class="muted">Loading…</p></div></div>
+  <div class="card"><h3 style="margin-top:0">Account 2 — main2</h3><div id="wuAccB"><p class="muted">Loading…</p></div></div>
+</div>
+<div class="card"><h3 style="margin-top:0">Warm-Up Settings</h3>
+<div class="toggle-row"><button type="button" class="toggle" id="wuEnabled" role="switch" aria-checked="false" onclick="toggleWarmupEnabled()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Warm-Up ON karein</span></div>
+<p class="muted">Dono accounts ke AI Chatbot bhi ON hone chahiye (Automations → AI Chatbot) taaki dono bots aapas mein baat karein. AI off ho to template wale varied messages use honge.</p>
+<div class="row"><label class="muted">Daily duration</label><select id="wuDuration"><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="custom">Custom…</option></select><input id="wuDurationCustom" type="number" min="5" max="720" placeholder="Custom minutes" style="display:none"></div>
+<div class="row"><label class="muted">Start time (daily)</label><input id="wuStartTime" type="time" value="10:00"><label class="muted">Max / day</label><input id="wuMaxPerDay" type="number" min="1" max="500" value="40"><label class="muted">Max / hour</label><input id="wuPerHour" type="number" min="1" max="100" value="15"></div>
+<div class="row"><label class="muted">Random gap between exchanges (minutes)</label><input id="wuGapMin" type="number" min="1" max="120" value="2"><span class="muted">to</span><input id="wuGapMax" type="number" min="1" max="120" value="6"><label class="muted">Turns / exchange</label><input id="wuTurns" type="number" min="2" max="10" value="5"></div>
+<button class="secondary" onclick="saveWarmupSettings()">Save warm-up settings</button> <span id="wuResult" class="muted"></span>
+</div>
+<div class="card"><h3 style="margin-top:0">Aaj ki progress</h3><div id="wuStatus"><p class="muted">Loading…</p></div></div>
+<div class="card"><h3 style="margin-top:0">Warm-Up Activity Log</h3><div id="wuLog"><p class="muted">Abhi koi warm-up activity nahi.</p></div></div>
 </section>
 
 <!-- LIVE CHAT — 3-column CRM inbox -->
@@ -635,6 +657,10 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <div id="aiModels"><p class="muted">Loading models...</p></div>
 <h3>Instructions — bot ko batayein customers se kya kehna hai</h3>
 <textarea id="aiInstructions" rows="4" placeholder="Example: You are the support agent of AH Vision Store. Reply politely in Roman Urdu. Share prices only from our store. If you don't know something, say 'Admin se confirm karke batata hun' — never invent prices."></textarea>
+<h3>Fixed instruction file (.txt) — optional, hamesha ke liye safe</h3>
+<p class="muted">Apni instructions ek .txt file mein likh kar attach karein — ye file server par fixed rahegi, textarea se kabhi overwrite nahi hogi. AI pehle file padhega, phir upar wali instructions. File hatane ke liye Remove dabayein.</p>
+<div class="row"><input type="file" id="aiInstrFile" accept=".txt"><button class="secondary" onclick="uploadAiInstrFile()">Upload .txt</button></div>
+<div id="aiInstrFileStatus" class="muted"></div>
 <div class="toggle-row"><button type="button" class="toggle" id="aiGroups" role="switch" aria-checked="false" onclick="toggleAiGroups()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Groups mein bhi AI reply karein</span></div>
 <button class="secondary" onclick="saveAiSettings()">Save AI settings</button> <span id="aiResult" class="muted"></span>
 <h3>Test the bot (WhatsApp ke baghair)</h3>
@@ -753,6 +779,7 @@ function showSection(name){
   document.getElementById('sec-'+name).classList.remove('hidden');
   if(name==='dashboard') loadDashboard();
   if(name==='connections') loadAccounts();
+  if(name==='warmup') loadWarmup();
   if(name==='chat') loadConversations();
   if(name==='files') loadUploads();
   if(name==='contacts') loadContacts();
@@ -869,6 +896,7 @@ async function loadDashboard(){
   document.getElementById('dcGroupsSub').textContent='Groups loaded';
   document.getElementById('dcUnread').textContent=a.unread||0;
   document.getElementById('dcUnreadSub').textContent='Unread messages • '+(a.incoming||0)+' incoming • '+(a.outgoing||0)+' outgoing';
+  loadHealth();
   activitySeriesCache=a.activitySeries||[];
   renderActivityChart(chartRangeDays);
   renderConnDonut(a.accounts||{});
@@ -907,6 +935,90 @@ function renderConnDonut(ac){
   const fo=online/total, fu=unknown/total;
   el.innerHTML='<svg width="140" height="140" viewBox="0 0 140 140">'+seg(1,0,'#e5e7eb')+seg(fo,0,'#22c55e')+seg(fu,fo,'#f59e0b')+'<text x="70" y="66" text-anchor="middle" font-size="22" font-weight="700" fill="var(--text)">'+online+'</text><text x="70" y="84" text-anchor="middle" font-size="11" fill="var(--muted)">online</text></svg>';
   document.getElementById('connLegend').innerHTML='<div><span style="color:#22c55e">●</span> Online — '+online+'</div><div><span style="color:#f59e0b">●</span> Unknown — '+unknown+'</div><div><span style="color:#9ca3af">●</span> Offline — '+offline+'</div>';
+}
+// ---- WhatsApp Health (v5.6) — dashboard widget, real data only ----
+function healthColor(label){ return label==='Strong'?'#22c55e':label==='Good'?'#84cc16':label==='Weak'?'#f59e0b':label==='Critical'?'#ef4444':'#9ca3af'; }
+async function loadHealth(){
+  const r=await plat('/health'); const acc=(r.data&&r.data.accounts)||[];
+  const banner=document.getElementById('healthBanner'), cards=document.getElementById('healthCards');
+  if(!acc.length){ banner.innerHTML=''; cards.innerHTML='<p class="muted">No accounts yet.</p>'; return; }
+  const bad=acc.find(a=>a.hasData && a.score!==null && a.score<60);
+  banner.innerHTML=bad?'<div style="background:#fee2e2;border:1px solid #fca5a5;color:#991b1b;border-radius:8px;padding:10px;margin:8px 0"><b>⚠️ Abhi ruk jao — zyada message mat bhejo.</b><br>'+(bad.recommendation||'')+'</div>':'';
+  cards.innerHTML=acc.map(a=>{
+    if(!a.hasData) return '<div class="hist"><b>'+a.tenantId+'</b> '+(a.phoneNumber||'')+' — <span class="muted">'+a.status+'</span><br><span class="muted">No data yet — warm-up chalao ya messages bhejo, phir health yahan dikhegi.</span></div>';
+    const c=healthColor(a.label);
+    return '<div class="hist"><div style="display:flex;justify-content:space-between;align-items:center"><b>'+a.tenantId+'</b> '+(a.phoneNumber||'')+' <span class="muted">'+a.status+'</span> <span style="color:'+c+';font-weight:700">'+a.label+' • '+a.score+'/100</span></div>'+
+    '<div style="height:8px;background:#e5e7eb;border-radius:4px;margin:6px 0"><div style="height:8px;width:'+a.score+'%;background:'+c+';border-radius:4px"></div></div>'+
+    '<div class="muted" style="font-size:12px">24h sends: '+a.sent24h+' (safe '+a.caps.safeDaily+') • 1h: '+a.sent1h+' (safe '+a.caps.safeHourly+') • Failed 24h: '+a.failed24h+' • Disconnects 24h: '+a.disconnects24h+' • Warm-up aaj: '+(a.warmupToday?'✓':'—')+'</div>'+
+    '<div style="font-size:12px">'+a.reasons.map(x=>'• '+x).join('<br>')+'</div></div>';
+  }).join('');
+}
+// ---- Warm-Up (v5.6) ----
+async function apiFor(t,p,body){ const r=await fetch('/api/whatsapp'+p+'?tenant='+t,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}); return r.json(); }
+let wuCache=null;
+async function loadWarmup(){
+  const r=await plat('/warmup'); const d=r.data||{}; wuCache=d;
+  const s=d.settings||{}, st=d.state||{}, accs=d.accounts||[];
+  const renderAcc=(t,elId)=>{
+    const a=accs.find(x=>x.tenantId===t)||{tenantId:t,status:'DISCONNECTED'};
+    const el=document.getElementById(elId);
+    el.innerHTML='<div class="detail-row"><span>Status</span><b>'+a.status+'</b></div>'+
+    '<div class="detail-row"><span>Phone</span><b>'+(a.phoneNumber||'—')+'</b></div>'+
+    '<p><button class="secondary" onclick="connectWarmupAccount(\''+t+'\')">Connect (QR)</button> <span class="muted">QR yahan aayega — WhatsApp → Linked Devices se scan karein.</span></p>'+
+    '<div id="wuQr-'+t+'"></div>';
+  };
+  renderAcc('main','wuAccA'); renderAcc('main2','wuAccB');
+  setToggle(document.getElementById('wuEnabled'),!!s.enabled);
+  const dur=document.getElementById('wuDuration');
+  dur.value=[30,60,120].includes(Number(s.durationMinutes))?String(s.durationMinutes):'custom';
+  document.getElementById('wuDurationCustom').style.display=dur.value==='custom'?'':'none';
+  document.getElementById('wuDurationCustom').value=s.durationMinutes||60;
+  document.getElementById('wuStartTime').value=s.startTime||'10:00';
+  document.getElementById('wuMaxPerDay').value=s.maxPerDay||40;
+  document.getElementById('wuPerHour').value=s.perHourCap||15;
+  document.getElementById('wuGapMin').value=s.gapMin||2;
+  document.getElementById('wuGapMax').value=s.gapMax||6;
+  document.getElementById('wuTurns').value=s.turnsPerExchange||5;
+  document.getElementById('wuStatus').innerHTML=
+    '<div class="detail-row"><span>Status</span><b>'+(st.lastNote||'—')+'</b></div>'+
+    '<div class="detail-row"><span>Aaj ke messages</span><b>'+(st.sentToday||0)+' / '+(s.maxPerDay||40)+'</b></div>'+
+    '<div class="detail-row"><span>Exchanges aaj</span><b>'+(st.exchangesToday||0)+'</b></div>'+
+    '<div class="detail-row"><span>Next exchange</span><b>'+(st.nextExchangeAt?new Date(st.nextExchangeAt).toLocaleTimeString():'—')+'</b></div>'+
+    (st.exchange?'<div class="hist">💬 Exchange chal rahi hai — '+(st.exchange.from||'')+' ↔ '+(st.exchange.to||'')+' • turns left: '+(st.exchange.turnsLeft||0)+'</div>':'');
+  const log=st.log||[];
+  document.getElementById('wuLog').innerHTML=log.length?log.slice(0,30).map(l=>'<div class="hist"><b>'+(l.from||'system')+' → '+(l.to||'')+'</b> <span class="muted">'+new Date(l.time).toLocaleString()+'</span><br>'+(l.text||'')+'</div>').join(''):'<p class="muted">Abhi koi warm-up activity nahi.</p>';
+}
+document.getElementById('wuDuration')?.addEventListener('change',e=>{ document.getElementById('wuDurationCustom').style.display=e.target.value==='custom'?'':'none'; });
+function toggleWarmupEnabled(){ const el=document.getElementById('wuEnabled'); const next=!el.classList.contains('on'); setToggle(el,next); saveWarmupSettings(true); }
+async function saveWarmupSettings(silent){
+  const durSel=document.getElementById('wuDuration').value;
+  const body={
+    enabled:document.getElementById('wuEnabled').classList.contains('on'),
+    durationMinutes:durSel==='custom'?Number(document.getElementById('wuDurationCustom').value||60):Number(durSel),
+    startTime:document.getElementById('wuStartTime').value,
+    maxPerDay:Number(document.getElementById('wuMaxPerDay').value||40),
+    perHourCap:Number(document.getElementById('wuPerHour').value||15),
+    gapMin:Number(document.getElementById('wuGapMin').value||2),
+    gapMax:Number(document.getElementById('wuGapMax').value||6),
+    turnsPerExchange:Number(document.getElementById('wuTurns').value||5),
+  };
+  const r=await plat('/warmup',body,'POST');
+  if(!silent) document.getElementById('wuResult').textContent=r.status?'Saved ✓':'Error: '+(r.error||'');
+  if(r.status){ showToast('Warm-up settings saved ✓','ok'); loadWarmup(); }
+  else if(!silent) showToast('Error: '+(r.error||''),'err');
+}
+async function connectWarmupAccount(t){
+  const box=document.getElementById('wuQr-'+t);
+  box.innerHTML='<p class="muted"><span class="spinner"></span> QR ban raha hai…</p>';
+  await apiFor(t,'/connect',{});
+  for(let i=0;i<10;i++){
+    await new Promise(r=>setTimeout(r,3000));
+    const s=await apiFor(t,'/status');
+    if(s.data?.qrCode){ box.innerHTML='<img src="'+s.data.qrCode+'" style="max-width:220px">'; return; }
+    if(s.data?.status==='CONNECTED'){ box.innerHTML='<p>✅ Connected: '+(s.data.phoneNumber||'')+'</p>'; loadWarmup(); return; }
+    if(s.data?.status==='FAILED'){ box.innerHTML='<p class="muted">❌ '+(s.data.error||'Failed — Retry dabayein.')+'</p>'; return; }
+  }
+  box.innerHTML='<p class="muted">QR abhi nahi aaya — dobara Connect dabayein.</p>';
 }
 // ---- Global search (top bar, Ctrl + K) ----
 let globalSearchTimer=null;
@@ -1054,11 +1166,14 @@ async function renderDetails(){
   const firstMsg=msgs.length?new Date(msgs[0].time):null;
   const lastSeen=presence?.lastSeen?new Date(presence.lastSeen).toLocaleString():'Unknown';
   const tags=(contact?.tags||'').split(',').map(t=>t.trim()).filter(Boolean);
+  const mem=(await plat('/ai/memory/'+encodeURIComponent(currentChat))).data||{};
+  const memLine=mem.count?('🧠 Memory: '+mem.count+' messages, since '+(mem.firstMessageAt?new Date(mem.firstMessageAt).toLocaleDateString():'—')):'🧠 Memory: no messages yet';
   el.innerHTML=
     '<div style="text-align:center"><span class="avatar" style="width:64px;height:64px;font-size:26px">'+initial+'</span><h2 style="margin:8px 0 2px">'+name+'</h2><span class="muted">'+(c?.phone||'')+'</span><br><span class="muted">'+currentChat+'</span><br>'+
     (isOnline?'<span class="chip">● Online</span>':'')+(isVip?'<span class="chip">⭐ VIP</span>':'')+(status!=='Active'?'<span class="chip">'+status+'</span>':'')+'</div>'+
     '<h3>Contact Information</h3>'+
     '<div class="detail-row"><span>Messages</span><b>'+msgs.length+'</b></div>'+
+    '<div class="detail-row"><span>'+memLine+'</span><b></b></div>'+
     '<div class="detail-row"><span>AI replies</span><b>'+aiCount+'</b></div>'+
     '<div class="detail-row"><span>First Contact</span><b>'+(firstMsg?firstMsg.toLocaleDateString():(contact?.createdAt?new Date(contact.createdAt).toLocaleDateString():'—'))+'</b></div>'+
     '<div class="detail-row"><span>Last Seen</span><b>'+lastSeen+'</b></div>'+
@@ -1517,6 +1632,7 @@ async function loadAi(){
   setToggle(document.getElementById('aiGroups'),aiSettingsCache.replyToGroups);
   aiSelectedModel=aiSettingsCache.model;
   updateAiStatusLine(aiSettingsCache);
+  refreshInstrFileStatus(d.instructionFile||{attached:false});
   const src=d.source||null;
   document.getElementById('aiKeyStatus').innerHTML=d.configured?'✅ <b>Configured</b> — key server par set hai.':'❌ <b>Not configured</b> — neeche apni Gemini API key paste karein.';
   const form=document.getElementById('aiKeyForm'), saved=document.getElementById('aiKeySaved');
@@ -1681,6 +1797,37 @@ async function testAi(){
   el.innerHTML='<span class="spinner"></span> Gemini reply likh raha hai...';
   const r=await plat('/ai/test',{message:msg});
   el.innerHTML=r.status?('<b>Gemini ('+(r.data.model||'')+(r.data.autoSelected?' — auto-selected':'')+'):</b><br>'+r.data.reply):('❌ Error: '+r.error);
+}
+// ---- Fixed instruction file (.txt) — v5.6 ----
+function refreshInstrFileStatus(meta){
+  const el=document.getElementById('aiInstrFileStatus');
+  if(!el) return;
+  if(meta && meta.attached){
+    el.innerHTML='✅ <b>Fixed instruction file attached</b> — '+meta.name+' ('+Math.round((meta.size||0)/1024*10)/10+' KB)'+(meta.uploadedAt?' • '+new Date(meta.uploadedAt).toLocaleString():'')+' <button class="secondary" onclick="removeAiInstrFile()">Remove</button>';
+  } else {
+    el.innerHTML='<span class="muted">Koi instruction file attached nahi — AI sirf upar wali instructions use karega.</span>';
+  }
+}
+async function uploadAiInstrFile(){
+  const input=document.getElementById('aiInstrFile');
+  if(!input.files || !input.files[0]){ showToast('Pehle .txt file select karein.', 'err'); return; }
+  const fd=new FormData(); fd.append('file', input.files[0]);
+  const el=document.getElementById('aiInstrFileStatus');
+  el.innerHTML='<span class="spinner"></span> Uploading…';
+  try{
+    const r=await fetch('/api/platform/ai/instructions-file?tenant='+tenant,{method:'POST',body:fd});
+    const j=await r.json();
+    if(j.status){ refreshInstrFileStatus(j.data.instructionFile); showToast('Instruction file attached ✓ — ab AI is file ko hamesha follow karega','ok'); }
+    else { el.innerHTML='❌ Error: '+(j.error||'Upload failed'); showToast('Error: '+(j.error||''),'err'); }
+  }catch(e){ el.innerHTML='❌ Upload failed: '+e.message; }
+  input.value='';
+}
+async function removeAiInstrFile(){
+  if(!confirm('Fixed instruction file hata dein? AI phir sirf textarea wali instructions use karega.')) return;
+  const r=await fetch('/api/platform/ai/instructions-file?tenant='+tenant,{method:'DELETE'});
+  const j=await r.json();
+  refreshInstrFileStatus(j.data?.instructionFile||{attached:false});
+  showToast('Instruction file removed','ok');
 }
 async function loadFollowups(){ const r=await plat('/followups'); const list=r.data||[]; document.getElementById('followupList').innerHTML=list.map(f=>'<div class="hist"><b>'+f.contactPhone+'</b> — '+f.note+' <span class="muted">'+new Date(f.date).toLocaleString()+' • '+(f.done?'done':'pending')+'</span> '+(f.done?'':'<button class="secondary" onclick="doneFu(\''+f.id+'\')">Done</button>')+'</div>').join('')||'<p class="muted">No reminders.</p>'; }
 async function addFollowup(){ const r=await plat('/followups',{contactPhone:document.getElementById('fuPhone').value,note:document.getElementById('fuNote').value,date:document.getElementById('fuDate').value}); alert(r.status?'Reminder saved ✓':'Error: '+r.error); loadFollowups(); }
