@@ -10,6 +10,8 @@ router.post('/upload', (req, res) => p.uploadMiddleware(req, res, (err) => {
 router.get('/groups-schedule', p.getGroupsSchedule);
 // AI Chatbot (Gemini)
 router.get('/ai/models', p.getAiModels);
+router.post('/ai/key', p.saveAiKey);
+router.delete('/ai/key', p.deleteAiKey);
 router.get('/ai/settings', p.getAiSettings);
 router.post('/ai/settings', p.setAiSettings);
 router.post('/ai/test', p.testAi);
