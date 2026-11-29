@@ -389,15 +389,33 @@ export const requestPairingCode = async (tenantId, rawPhone) => {
 
 // Build the send payload for a message (text + media attachments).
 // att: {url, name, type?} — type: image|video|document|audio (auto-detected from name/url when missing)
+// url may be an http(s) link OR a local /uploads/<file> path (from the gallery/file picker).
+// Local files are read from disk into a Buffer — Baileys accepts Buffers, and a
+// localhost URL would fail inside the WhatsApp send.
+function resolveAttachmentSource(att) {
+  const url = att.url || '';
+  if (url.startsWith('/uploads/')) {
+    const file = url.replace(/^\/uploads\//, '').replace(/[^a-zA-Z0-9._-]/g, '');
+    const full = path.join(uploadsDir, file);
+    if (!fs.existsSync(full)) throw new Error('Attachment file not found on server: ' + file);
+    return fs.readFileSync(full);
+  }
+  return url;
+}
+
+const DOC_MIME = { '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xls': 'application/vnd.ms-excel', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '.ppt': 'application/vnd.ms-powerpoint', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation', '.txt': 'text/plain', '.csv': 'text/csv', '.zip': 'application/zip' };
+
 function attachmentPayload(att) {
   const name = att.name || att.url || 'file';
   const url = att.url;
   if (!url) return null;
   const lower = name.toLowerCase();
-  if (/\.(png|jpe?g|webp|gif)$/.test(lower) || att.type === 'image') return { image: { url }, caption: att.caption || '' };
-  if (/\.(mp4|mov|webm|mkv)$/.test(lower) || att.type === 'video') return { video: { url }, caption: att.caption || '' };
-  if (/\.(mp3|ogg|wav|m4a|opus)$/.test(lower) || att.type === 'audio') return { audio: { url }, mimetype: 'audio/mpeg', ptt: !!att.voice };
-  return { document: { url }, fileName: name, mimetype: 'application/pdf' };
+  const src = resolveAttachmentSource(att);
+  if (/\.(png|jpe?g|webp|gif)$/.test(lower) || att.type === 'image') return { image: src, caption: att.caption || '' };
+  if (/\.(mp4|mov|webm|mkv)$/.test(lower) || att.type === 'video') return { video: src, caption: att.caption || '' };
+  if (/\.(mp3|ogg|wav|m4a|opus)$/.test(lower) || att.type === 'audio') return { audio: src, mimetype: 'audio/mpeg', ptt: !!att.voice };
+  const ext = lower.match(/\.[a-z0-9]+$/)?.[0] || '';
+  return { document: src, fileName: name, mimetype: DOC_MIME[ext] || 'application/octet-stream' };
 }
 
 export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid, quotedId }) => {
