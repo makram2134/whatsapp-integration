@@ -519,11 +519,27 @@ export const getPlatformAnalytics = (req, res) => {
   const series = days.slice(-30).map(d => ({ date: d, sent: byDay[d].sent || 0, failed: byDay[d].failed || 0 }));
   const week = days.slice(-7).reduce((s, d) => s + (byDay[d].sent || 0), 0);
   const month = days.slice(-30).reduce((s, d) => s + (byDay[d].sent || 0), 0);
+  // v5.5: real per-day incoming/outgoing activity from stored messages (last 90 days),
+  // for the dashboard Messaging Activity chart — incoming vs outgoing lines, never fake.
+  const activityByDay = {};
+  const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
+  for (const m of msgs) {
+    const t = new Date(m.time || 0).getTime();
+    if (!t || t < cutoff) continue;
+    const d = (m.time || '').slice(0, 10);
+    if (!activityByDay[d]) activityByDay[d] = { date: d, incoming: 0, outgoing: 0 };
+    if (m.fromMe) activityByDay[d].outgoing++;
+    else activityByDay[d].incoming++;
+  }
+  const activitySeries = Object.values(activityByDay).sort((a, b) => a.date.localeCompare(b.date));
+  // Connection donut: online = CONNECTED, offline = DISCONNECTED, unknown = any other
+  // live state (QR_READY / FAILED / INITIALIZING / CODE_READY / AUTHENTICATING).
+  const unknown = accounts.filter(a => a.status !== 'CONNECTED' && a.status !== 'DISCONNECTED').length;
   res.json({
     status: true,
     data: {
       ...base,
-      accounts: { total: accounts.length, connected, disconnected: accounts.length - connected },
+      accounts: { total: accounts.length, connected, disconnected: accounts.length - connected - unknown, unknown },
       totalContacts: (db.contacts[t] || []).length,
       totalGroups: (db.groupsCache[t] || []).length,
       incoming, outgoing, unread,
@@ -532,6 +548,7 @@ export const getPlatformAnalytics = (req, res) => {
       failedPosts: camps.filter(c => c.status === 'failed').length,
       onlineKnown: Object.values(db.presence[t] || {}).filter(p => p.presence === 'available').length,
       series, weekSent: week, monthSent: month,
+      activitySeries,
     },
   });
 };
