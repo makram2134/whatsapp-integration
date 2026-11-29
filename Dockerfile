@@ -1,9 +1,1 @@
-FROM node:22-alpine
-WORKDIR /app
-COPY package*.json ./
-RUN npm install --omit=dev
-COPY . .
-RUN mkdir -p .wa_sessions
-EXPOSE 3000
-ENV PORT=3000
-CMD ["node", "src/server.js"]
+RlJPTSBub2RlOjIyLWFscGluZQpXT1JLRElSIC9hcHAKQ09QWSBwYWNrYWdlKi5qc29uIC4vClJVTiBucG0gaW5zdGFsbCAtLW9taXQ9ZGV2CkNPUFkgLiAuClJVTiBta2RpciAtcCAud2Ffc2Vzc2lvbnMKRVhQT1NFIDc4NjAKIyBIdWdnaW5nIEZhY2UgU3BhY2VzIGxpc3RlbnMgb24gNzg2MDsgb3RoZXIgaG9zdHMgb3ZlcnJpZGUgUE9SVCBhdCBydW50aW1lLgpFTlYgUE9SVD03ODYwCkNNRCBbIm5vZGUiLCAic3JjL3NlcnZlci5qcyJdCg==
