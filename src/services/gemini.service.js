@@ -34,6 +34,50 @@ export const keySource = () => {
   return null;
 };
 
+// ---- Preferred models (the user's own list — shown first, probed eagerly) ----
+export const PREFERRED_MODELS = ['gemini-3.1-pro-preview', 'gemini-3.5-flash-lite', 'gemini-3.8-flash-tts', 'gemini-3.8-flash', 'gemini-4-argon', 'gemini-nano-banana-2.1', 'gemini-3-flash-preview'];
+
+// ---- Probe-result cache (1-hour TTL) ----
+// Probing every model on every /ai/models call is what made the dashboard
+// spinner hang for minutes. Results are cached in data/ai_probe_cache.json
+// (gitignored, like the key file) so repeat loads are instant.
+const CACHE_FILE = path.join(process.cwd(), 'data', 'ai_probe_cache.json');
+const PROBE_TTL_MS = 60 * 60 * 1000;
+let probeCache = null; // null = not loaded yet
+
+function loadProbeCache() {
+  if (probeCache) return probeCache;
+  try { probeCache = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8')); } catch { probeCache = {}; }
+  if (!probeCache || typeof probeCache !== 'object') probeCache = {};
+  return probeCache;
+}
+
+function saveProbeCache() {
+  try {
+    fs.mkdirSync(path.dirname(CACHE_FILE), { recursive: true });
+    fs.writeFileSync(CACHE_FILE, JSON.stringify(probeCache), { mode: 0o600 });
+  } catch {}
+}
+
+// Fresh cached result for a model, or null (unknown / stale).
+export function getCachedProbe(model) {
+  const c = loadProbeCache()[modelId(model)];
+  if (!c || typeof c.working !== 'boolean') return null;
+  if (!c.at || Date.now() - c.at > PROBE_TTL_MS) return null;
+  return c;
+}
+
+export function setCachedProbe(model, result) {
+  const cache = loadProbeCache();
+  cache[modelId(model)] = { working: !!result.working, error: result.error || null, at: Date.now() };
+  saveProbeCache();
+}
+
+export function clearProbeCache() {
+  probeCache = {};
+  try { fs.unlinkSync(CACHE_FILE); } catch {}
+}
+
 const key = () => getApiKey();
 
 // Validate a candidate key against Google, then save it to data/gemini_key.json.
@@ -99,14 +143,46 @@ export async function listModels() {
   return (j.models || []).map(m => modelId(m.name)).filter(Boolean);
 }
 
+// Pick a working model when none is saved/selected: prefer the two fast
+// defaults, then any cached working model. Returns the model id or null.
+// Used by the Test box and by the live AI engine so a missing saved model
+// never fails silently — the bot still replies with a working model.
+export const DEFAULT_MODEL_CANDIDATES = ['gemini-3-flash-preview', 'gemini-3.5-flash-lite'];
+
+export async function pickDefaultModel() {
+  // 1. A cached probe that already proved a model works.
+  for (const m of [...DEFAULT_MODEL_CANDIDATES, ...PREFERRED_MODELS]) {
+    const c = getCachedProbe(m);
+    if (c && c.working) return m;
+  }
+  // 2. Fast-probe the two defaults (1 attempt, 10s each).
+  for (const m of DEFAULT_MODEL_CANDIDATES) {
+    try {
+      const r = await probeModelFast(m);
+      setCachedProbe(m, r);
+      if (r.working) return m;
+    } catch {}
+  }
+  // 3. Any other cached working model.
+  for (const m of Object.keys(loadProbeCache())) {
+    const c = getCachedProbe(m);
+    if (c && c.working) return m;
+  }
+  return null;
+}
+
 // Probe one model with a tiny request. Returns {model, working, error?}.
 // working=true only when Google actually returned a generated reply.
-// One retry: the free tier often 429s/aborts a single probe even when the
-// model works a moment later (seen live with gemini-3-flash-preview).
-export async function probeModel(model) {
+// Options: attempts (default 2) and timeoutMs per attempt (default 25000).
+// NOTE: the list endpoint never calls this with the slow defaults — see
+// probeModelFast / probePreferredEager below. Probing many models with
+// retries is what used to hang the dashboard for minutes.
+export async function probeModel(model, opts = {}) {
   const id = modelId(model);
+  const attempts = opts.attempts ?? 2;
+  const timeoutMs = opts.timeoutMs ?? 25000;
   let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       const j = await fetchJson(
         `${BASE}/models/${encodeURIComponent(id)}:generateContent?key=${encodeURIComponent(key())}`,
@@ -118,18 +194,57 @@ export async function probeModel(model) {
             generationConfig: { maxOutputTokens: 8 },
           }),
         },
-        25000
+        timeoutMs
       );
       const text = j?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
       if (!text.trim()) return { model: id, working: false, error: 'Model returned no text (not a text-chat model, e.g. TTS/image-only)' };
       return { model: id, working: true, reply: text.trim().slice(0, 50) };
     } catch (e) {
       lastErr = e;
-      await new Promise(r => setTimeout(r, 1500));
+      if (attempt < attempts - 1) await new Promise(r => setTimeout(r, 1500));
     }
   }
   const msg = (lastErr?.message || '').trim() || `HTTP ${lastErr?.status || 'error'}`;
   return { model: id, working: false, error: msg };
+}
+
+// Fast single probe for on-demand use: 1 attempt, 10s timeout, no retry.
+// A failed probe means "not working right now", not "model dead" — the
+// free tier often 429s a single probe even when the model works a moment later.
+export async function probeModelFast(model) {
+  return probeModel(model, { attempts: 1, timeoutMs: 10000 });
+}
+
+// Probe models in parallel (max 4 at a time), collecting results into `done`.
+// The returned promise only resolves when ALL are done — callers race it
+// against a time budget; the work keeps running in the background afterwards
+// and writes results to the cache as they land.
+async function runProbes(models, done) {
+  const queue = [...models];
+  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+    while (queue.length) {
+      const m = queue.shift();
+      try {
+        const r = await probeModelFast(m);
+        setCachedProbe(m, r);
+        done[m] = r;
+      } catch {}
+    }
+  });
+  await Promise.all(workers);
+}
+
+// Eagerly probe uncached preferred models, but never block the caller
+// longer than budgetMs. Returns the results that finished inside the
+// budget; the rest keep probing in the background and land in the cache,
+// so the next /ai/models call (or a per-row Test) picks them up.
+export async function probePreferredEager(models, budgetMs = 4000) {
+  const done = {};
+  const toProbe = models.filter(m => !getCachedProbe(m));
+  if (!toProbe.length) return done;
+  const run = runProbes(toProbe, done);
+  await Promise.race([run, new Promise(r => setTimeout(r, budgetMs))]);
+  return done;
 }
 
 // Generate a reply following the user's custom instructions.
