@@ -8,20 +8,21 @@ import {
   fetchLatestBaileysVersion,
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
 } from '@whiskeysockets/baileys';
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { emitToTenant } from '../core/socket.js';
 import { cleanTenantId, sessionPath, cleanPhone, chatIdFor, isImageName } from './whatsapp.helpers.js';
-import { db, persist, uid } from './store.js';
+import { db, persist, uid, storeMessage, upsertConversation, pushNotification, logActivity, uploadsDir } from './store.js';
 
 const pinoLogger = pino({ level: 'silent' });
-const sessions = new Map(); // tenantId -> state object
+export const sessions = new Map(); // tenantId -> state object
 const lastSendAt = new Map();
-const incomingMessages = new Map(); // tenantId -> [{from, name, text, time, id}] newest first, max 50
+const incomingMessages = new Map(); // tenantId -> [{from, name, text, time, id}] newest first, max 50 (legacy v4 inbox)
 const autoReply = new Map(); // tenantId -> {enabled, replyText, keyword}
+const presenceMap = new Map(); // tenantId -> Map(chatId -> {presence, lastSeen, updatedAt})
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const randomDelay = () => 3000 + Math.floor(Math.random() * 5000); // guide: 3-8 sec pacing
 
 function baseState(tenantId) {
   return {
@@ -51,6 +52,82 @@ export const getStatus = (tenantId) => {
   return { status: s.status, tenantId: s.tenantId, qrCode: s.qrCode, pairingCode: s.pairingCode, phoneNumber: s.phoneNumber, pushName: s.pushName, error: s.error };
 };
 
+export const listSessions = () => {
+  const out = [];
+  for (const [id, s] of sessions) out.push({ tenantId: id, status: s.status, phoneNumber: s.phoneNumber, pushName: s.pushName, error: s.error });
+  // also include tenants with saved creds but no live session yet
+  try {
+    const base = path.join(process.cwd(), '.wa_sessions');
+    if (fs.existsSync(base)) for (const d of fs.readdirSync(base)) {
+      if (!d.startsWith('session_')) continue;
+      const tid = d.replace(/^session_/, '');
+      if (!out.some(o => o.tenantId === tid) && fs.existsSync(path.join(base, d, 'creds.json')))
+        out.push({ tenantId: tid, status: 'DISCONNECTED', phoneNumber: null, pushName: null, error: null, saved: true });
+    }
+  } catch {}
+  return out;
+};
+
+// ---- v5: message extraction + persistent storage ----
+function extractMessage(m) {
+  const msg = m.message || {};
+  let type = 'text', text = '', media = null;
+  if (msg.conversation) { text = msg.conversation; }
+  else if (msg.extendedTextMessage) { text = msg.extendedTextMessage.text || ''; }
+  else if (msg.imageMessage) { type = 'image'; text = msg.imageMessage.caption || ''; media = { mimetype: msg.imageMessage.mimetype }; }
+  else if (msg.videoMessage) { type = 'video'; text = msg.videoMessage.caption || ''; media = { mimetype: msg.videoMessage.mimetype }; }
+  else if (msg.documentMessage) { type = 'document'; text = msg.documentMessage.title || msg.documentMessage.fileName || ''; media = { mimetype: msg.documentMessage.mimetype, fileName: msg.documentMessage.fileName }; }
+  else if (msg.audioMessage) { type = 'audio'; text = '[Voice message]'; media = { mimetype: msg.audioMessage.mimetype }; }
+  else if (msg.stickerMessage) { type = 'sticker'; text = '[Sticker]'; }
+  else if (msg.reactionMessage) { type = 'reaction'; text = msg.reactionMessage.text || ''; }
+  else { type = 'other'; text = ''; }
+  const quoted = msg.extendedTextMessage?.contextInfo?.quotedMessage || msg.imageMessage?.contextInfo?.quotedMessage || null;
+  return { type, text, media, quotedId: quoted ? (msg.extendedTextMessage?.contextInfo?.stanzaId || msg.imageMessage?.contextInfo?.stanzaId || null) : null };
+}
+
+async function saveMedia(tenantId, m, type) {
+  try {
+    const buf = await downloadMediaMessage(m, 'buffer', {});
+    if (!buf) return null;
+    const ext = type === 'image' ? 'jpg' : type === 'video' ? 'mp4' : type === 'audio' ? 'ogg' : 'bin';
+    const file = `${tenantId}_${m.key.id}.${ext}`;
+    fs.writeFileSync(path.join(uploadsDir, file), buf);
+    return `/uploads/${file}`;
+  } catch { return null; }
+}
+
+function touchConversation(tenantId, chatId, msg, fromMe) {
+  const isGroup = chatId.endsWith('@g.us');
+  const phone = isGroup ? '' : chatId.replace('@s.whatsapp.net', '');
+  const conv = upsertConversation(tenantId, chatId, {
+    lastMessage: msg.text || `[${msg.type}]`,
+    lastTime: msg.time,
+    name: msg.name || undefined,
+    phone: phone || undefined,
+  });
+  if (!fromMe) {
+    conv.unread = (conv.unread || 0) + 1;
+    persist('conversations');
+  }
+  return conv;
+}
+
+export function recordIncoming(tenantId, m) {
+  const id = cleanTenantId(tenantId);
+  const { type, text, media, quotedId } = extractMessage(m);
+  const chatId = m.key?.remoteJid || '';
+  const sender = m.key?.participant || chatId;
+  const entry = {
+    id: m.key?.id || uid(), chatId, from: sender.replace('@s.whatsapp.net', '').replace('@g.us', ''),
+    fromMe: !!m.key?.fromMe, name: m.pushName || '', text, type, media,
+    time: m.messageTimestamp ? new Date(Number(m.messageTimestamp) * 1000).toISOString() : new Date().toISOString(),
+    status: m.key?.fromMe ? 'sent' : 'received', quotedId: quotedId || null, reaction: null,
+  };
+  const isNew = storeMessage(id, entry);
+  if (isNew) touchConversation(id, chatId, entry, !!m.key?.fromMe);
+  return { entry, isNew };
+}
+
 export const initializeSession = async (tenantId, forceNew = false) => {
   const id = cleanTenantId(tenantId);
   let state = sessions.get(id);
@@ -59,20 +136,17 @@ export const initializeSession = async (tenantId, forceNew = false) => {
   }
   if (!state) { state = baseState(id); sessions.set(id, state); }
 
-  // Close stuck/failed old socket first
   if (state.sock) { try { state.sock.end(undefined); } catch {} state.sock = null; }
   if (state.watchdog) clearTimeout(state.watchdog);
 
   const dir = sessionPath(id);
   if (forceNew) {
-    // Delete saved login only if incomplete — simplest safe rule: if no creds.json, wipe folder
     const credsFile = path.join(dir, 'creds.json');
     if (!fs.existsSync(credsFile)) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
   }
 
   setStatus(state, 'INITIALIZING', { qrCode: null, pairingCode: null, error: null });
 
-  // 45-second watchdog — guide
   state.watchdog = setTimeout(() => {
     if (state.status === 'INITIALIZING' || state.status === 'AUTHENTICATING') {
       setStatus(state, 'FAILED', { error: 'Startup timed out after 45s (network issue). Click Retry.' });
@@ -93,8 +167,6 @@ export const initializeSession = async (tenantId, forceNew = false) => {
     } catch { version = undefined; }
 
     const proxyUrl = process.env.HTTPS_PROXY || process.env.https_proxy || '';
-    // On a VPS there is usually no proxy — agent stays undefined (direct).
-    // On this dev VM traffic goes via the egress proxy, so Baileys needs it.
     const agent = proxyUrl ? new HttpsProxyAgent(proxyUrl) : undefined;
 
     const sock = makeWASocket({
@@ -105,7 +177,7 @@ export const initializeSession = async (tenantId, forceNew = false) => {
       printQRInTerminal: false,
       browser: Browsers.macOS('Chrome'),
       syncFullHistory: false,
-      shouldSyncHistoryMessage: () => true, // guide: without this phone can stick on 'Couldn't connect'
+      shouldSyncHistoryMessage: () => true,
       markOnlineOnConnect: true,
       connectTimeoutMs: 60000,
       keepAliveIntervalMs: 25000,
@@ -120,34 +192,72 @@ export const initializeSession = async (tenantId, forceNew = false) => {
       }
     });
 
-    // Incoming messages: save to inbox + auto-reply if enabled
-    sock.ev.on('messages.upsert', async ({ messages }) => {
+    // ---- v5: incoming messages — persistent store + notifications + automation ----
+    sock.ev.on('messages.upsert', async ({ messages, type }) => {
       for (const m of messages || []) {
-        if (!m.message || m.key?.fromMe) continue;
-        const text = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || '';
-        if (!text) continue;
-        const from = (m.key?.remoteJid || '').replace('@s.whatsapp.net', '');
-        const entry = { id: m.key?.id || '', from, name: m.pushName || '', text, time: new Date().toISOString() };
-        const list = incomingMessages.get(id) || [];
-        list.unshift(entry);
-        incomingMessages.set(id, list.slice(0, 50));
+        if (!m.message) continue;
+        const { entry, isNew } = recordIncoming(id, m);
+        if (!isNew) continue;
+        // media download (best effort, async)
+        if (['image', 'video', 'document', 'audio'].includes(entry.type)) {
+          saveMedia(id, m, entry.type).then((p) => {
+            if (p) {
+              const list = (db.messages[id] || []).find(x => x.id === entry.id);
+              if (list) { list.mediaPath = p; persist('messages'); emitToTenant(id, 'whatsapp:message', list); }
+            }
+          }).catch(() => {});
+        }
+        // legacy v4 inbox (text only, last 50)
+        if (!m.key?.fromMe && entry.text) {
+          const list = incomingMessages.get(id) || [];
+          list.unshift({ id: entry.id, from: entry.from, name: entry.name, text: entry.text, time: entry.time });
+          incomingMessages.set(id, list.slice(0, 50));
+        }
         emitToTenant(id, 'whatsapp:message', entry);
-        const rule = autoReply.get(id);
-        const bot = db.chatbot[id];
-        // Chatbot rules (v4): keyword rules first, then default reply
-        let botReply = null;
-        if (bot?.enabled) {
-          const kw = text.toLowerCase();
-          const hit = (bot.rules || []).find(r => r.keyword && kw.includes(r.keyword.toLowerCase()));
-          botReply = hit ? hit.reply : (bot.defaultReply || null);
+        if (m.key?.fromMe) continue;
+        // notification (real incoming only)
+        const note = pushNotification(id, 'message', `New message from ${entry.name || entry.from}`, entry.text || `[${entry.type}]`);
+        emitToTenant(id, 'whatsapp:notification', note);
+        // ---- automation: welcome / away / chatbot ----
+        try { await runAutomation(id, sock, m, entry); } catch {}
+      }
+    });
+
+    // ---- v5: real delivery/read receipts (messages.update) ----
+    // Baileys WAMessageStatus: 1=pending, 2=sent(server ack), 3=delivered, 4=read, 5=played
+    sock.ev.on('messages.update', (updates) => {
+      for (const u of updates || []) {
+        const list = db.messages[id] || [];
+        const stored = list.find(x => x.id === u.key?.id);
+        if (!stored) continue;
+        const map = { 1: 'sent', 2: 'sent', 3: 'delivered', 4: 'read', 5: 'read' };
+        const s = map[u.update?.status];
+        if (s) {
+          stored.status = s;
+          persist('messages');
+          emitToTenant(id, 'whatsapp:receipt', { id: stored.id, chatId: stored.chatId, status: s });
         }
-        if (!botReply && rule?.enabled && rule.replyText) {
-          const kw = (rule.keyword || '').trim().toLowerCase();
-          if (!kw || text.toLowerCase().includes(kw)) botReply = rule.replyText;
-        }
-        if (botReply) {
-          try { await sleep(2000); await sock.sendMessage(m.key.remoteJid, { text: botReply }); } catch {}
-        }
+      }
+    });
+
+    // ---- v5: real presence + typing (presence.update) ----
+    // lastKnownPresence: 'available' | 'unavailable' | 'composing' | 'recording' | 'paused'
+    // Only emit what WhatsApp actually reports. No data = 'unknown'.
+    sock.ev.on('presence.update', (update) => {
+      const presences = update.presences || {};
+      for (const [jid, p] of Object.entries(presences)) {
+        const lastKnown = p.lastKnownPresence || 'unknown';
+        const isTyping = lastKnown === 'composing' || lastKnown === 'recording';
+        const presence = lastKnown === 'available' ? 'available' : lastKnown === 'unavailable' ? 'unavailable' : 'unknown';
+        const rec = { presence, lastSeen: p.lastSeen ? new Date(Number(p.lastSeen) * 1000).toISOString() : null, updatedAt: new Date().toISOString() };
+        if (!presenceMap.has(id)) presenceMap.set(id, new Map());
+        presenceMap.get(id).set(jid, rec);
+        if (!db.presence[id]) db.presence[id] = {};
+        db.presence[id][jid] = rec;
+        persist('presence');
+        emitToTenant(id, 'whatsapp:presence', { chatId: jid, ...rec });
+        if (isTyping) emitToTenant(id, 'whatsapp:typing', { chatId: jid, state: lastKnown });
+        else if (lastKnown === 'paused') emitToTenant(id, 'whatsapp:typing', { chatId: jid, state: 'paused' });
       }
     });
 
@@ -167,6 +277,17 @@ export const initializeSession = async (tenantId, forceNew = false) => {
           pushName: me?.name || null, qrCode: null, pairingCode: null, error: null,
         });
         emitToTenant(id, 'whatsapp:ready', { phoneNumber: state.phoneNumber, pushName: state.pushName });
+        // subscribe to presence for recent chats (best effort — WhatsApp may not report all)
+        try {
+          const convs = (db.conversations[id] || []).filter(c => !c.isGroup).slice(0, 20);
+          for (const c of convs) { try { await sock.presenceSubscribe(c.chatId); } catch {} }
+        } catch {}
+        // cache groups
+        try {
+          const groups = await sock.groupFetchAllParticipating();
+          db.groupsCache[id] = Object.values(groups).map(g => ({ jid: g.id, name: g.subject, size: g.participants?.length || 0, updatedAt: new Date().toISOString() }));
+          persist('groupsCache');
+        } catch {}
       }
       if (connection === 'close') {
         const code = lastDisconnect?.error?.output?.statusCode;
@@ -178,13 +299,14 @@ export const initializeSession = async (tenantId, forceNew = false) => {
           return;
         }
         if (code === 515 || code === DisconnectReason.restartRequired) {
-          // Guide: 515 restart right after QR scan is normal — reconnect after 1s
           setTimeout(() => initializeSession(id).catch(() => {}), 1000);
           return;
         }
         if (state.watchdog) clearTimeout(state.watchdog);
         setStatus(state, 'DISCONNECTED', { error: lastDisconnect?.error?.message || `Connection closed (${code || 'unknown'})` });
         emitToTenant(id, 'whatsapp:disconnected', { tenantId: id });
+        pushNotification(id, 'connection', 'WhatsApp disconnected', state.error || 'Connection closed');
+        emitToTenant(id, 'whatsapp:notification', { type: 'connection', title: 'WhatsApp disconnected', body: state.error || '' });
       }
     });
   } catch (err) {
@@ -194,30 +316,94 @@ export const initializeSession = async (tenantId, forceNew = false) => {
   return getStatus(id);
 };
 
+// ---- v5: automation engine (welcome / away / chatbot) ----
+async function runAutomation(tenantId, sock, m, entry) {
+  const id = cleanTenantId(tenantId);
+  const auto = db.automation[id] || {};
+  if (!auto.enabled) {
+    // legacy chatbot (v4) still runs when automation master switch is off
+    const bot = db.chatbot[id];
+    let botReply = null;
+    if (bot?.enabled) {
+      const kw = (entry.text || '').toLowerCase();
+      const hit = (bot.rules || []).find(r => r.keyword && kw.includes(r.keyword.toLowerCase()));
+      botReply = hit ? hit.reply : (bot.defaultReply || null);
+    }
+    if (!botReply) {
+      const rule = autoReply.get(id);
+      if (rule?.enabled && rule.replyText) {
+        const kw = (rule.keyword || '').trim().toLowerCase();
+        if (!kw || (entry.text || '').toLowerCase().includes(kw)) botReply = rule.replyText;
+      }
+    }
+    if (botReply) { await sleep(2000); await sock.sendMessage(m.key.remoteJid, { text: botReply }); }
+    return;
+  }
+  const chatId = m.key.remoteJid;
+  const convs = db.conversations[id] || [];
+  // Welcome: only on first-ever message from this chat
+  const seenBefore = (db.messages[id] || []).some(x => x.chatId === chatId && x.id !== entry.id);
+  if (auto.welcome?.enabled && auto.welcome.text && !seenBefore) {
+    await sleep(1500);
+    await sock.sendMessage(chatId, { text: auto.welcome.text });
+    return;
+  }
+  // Away: outside business hours
+  if (auto.away?.enabled && auto.away.text) {
+    const now = new Date();
+    const hour = now.getHours();
+    const start = Number(auto.away.businessStart ?? 9), end = Number(auto.away.businessEnd ?? 18);
+    const day = now.getDay();
+    const days = auto.away.days || [1, 2, 3, 4, 5];
+    const outside = hour < start || hour >= end || !days.includes(day);
+    if (outside) { await sleep(1500); await sock.sendMessage(chatId, { text: auto.away.text }); return; }
+  }
+  // Keyword rules, then default
+  const bot = db.chatbot[id];
+  let botReply = null;
+  if (bot?.enabled) {
+    const kw = (entry.text || '').toLowerCase();
+    const hit = (bot.rules || []).find(r => r.keyword && kw.includes(r.keyword.toLowerCase()));
+    botReply = hit ? hit.reply : (bot.defaultReply || null);
+  }
+  if (botReply) { await sleep(2000); await sock.sendMessage(chatId, { text: botReply }); }
+}
+
 export const requestPairingCode = async (tenantId, rawPhone) => {
   const id = cleanTenantId(tenantId);
   let state = sessions.get(id);
   if (!state?.sock || state.status === 'DISCONNECTED' || state.status === 'FAILED') {
     await initializeSession(id);
     state = sessions.get(id);
-    // wait up to 10s for socket to be ready for pairing
     for (let i = 0; i < 20 && (!state?.sock || state.status === 'INITIALIZING'); i++) await sleep(500);
   }
   if (!state?.sock) throw new Error('Session not ready. Click Connect first.');
   const phone = cleanPhone(rawPhone);
   if (phone.length < 10 || phone.length > 15) throw new Error('Invalid phone number.');
   const code = await state.sock.requestPairingCode(phone);
-  const formatted = code.match(/.{1,4}/g).join('-'); // ABCD-1234
+  const formatted = code.match(/.{1,4}/g).join('-');
   state.pairingCode = formatted;
   setStatus(state, 'CODE_READY');
   return { pairingCode: formatted, phone };
 };
 
-export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid }) => {
+// Build the send payload for a message (text + media attachments).
+// att: {url, name, type?} — type: image|video|document|audio (auto-detected from name/url when missing)
+function attachmentPayload(att) {
+  const name = att.name || att.url || 'file';
+  const url = att.url;
+  if (!url) return null;
+  const lower = name.toLowerCase();
+  if (/\.(png|jpe?g|webp|gif)$/.test(lower) || att.type === 'image') return { image: { url }, caption: att.caption || '' };
+  if (/\.(mp4|mov|webm|mkv)$/.test(lower) || att.type === 'video') return { video: { url }, caption: att.caption || '' };
+  if (/\.(mp3|ogg|wav|m4a|opus)$/.test(lower) || att.type === 'audio') return { audio: { url }, mimetype: 'audio/mpeg', ptt: !!att.voice };
+  return { document: { url }, fileName: name, mimetype: 'application/pdf' };
+}
+
+export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid, quotedId }) => {
   const id = cleanTenantId(tenantId);
   const state = sessions.get(id);
   if (!state?.sock || state.status !== 'CONNECTED') throw new Error('Not connected. Scan QR first.');
-  // Random gap: configurable per tenant, default 3-8s (guide anti-ban rule)
   const settings = (db.settings && db.settings[id]) || { gapMin: 3, gapMax: 8 };
   const gapMin = Math.max(1, Number(settings.gapMin) || 3);
   const gapMax = Math.max(gapMin, Number(settings.gapMax) || 8);
@@ -227,31 +413,98 @@ export const sendMessage = async (tenantId, { phone, message, attachments = [], 
   if (wait > 0 && last) await sleep(Math.min(wait, gapMax * 1000));
   const chatId = groupJid || chatIdFor(phone);
   const sock = state.sock;
+  const quoted = quotedId ? { quoted: { key: { remoteJid: chatId, id: quotedId, fromMe: false }, message: { conversation: '' } } } : {};
+  let sentKey = null;
   try {
-    if (message?.trim()) await sock.sendMessage(chatId, { text: message.trim() });
+    let res = null;
+    if (message?.trim()) res = await sock.sendMessage(chatId, { text: message.trim(), ...quoted });
     for (const att of attachments) {
       await sleep(1000);
-      if (isImageName(att.name || att.url || '')) {
-        await sock.sendMessage(chatId, { image: { url: att.url }, caption: att.name || '' });
-      } else {
-        await sock.sendMessage(chatId, { document: { url: att.url }, fileName: att.name || 'file.pdf', mimetype: 'application/pdf' });
-      }
+      const payload = attachmentPayload(att);
+      if (!payload) continue;
+      res = await sock.sendMessage(chatId, payload);
     }
+    sentKey = res?.key?.id || null;
     recordDelivery(id, groupJid || cleanPhone(phone), message, true);
   } catch (e) {
     recordDelivery(id, groupJid || cleanPhone(phone), message, false, e.message);
     throw e;
   }
   lastSendAt.set(id, Date.now());
-  return { ok: true, to: groupJid || cleanPhone(phone), chatId };
+  // store outgoing message persistently
+  const att0 = attachments[0];
+  const type = att0 ? (/\.(png|jpe?g|webp)$/i.test(att0.name || '') ? 'image' : /\.(mp4|mov)$/i.test(att0.name || '') ? 'video' : /\.(mp3|ogg|wav)$/i.test(att0.name || '') ? 'audio' : 'document') : 'text';
+  const entry = {
+    id: sentKey || uid(), chatId, from: state.phoneNumber || 'me', fromMe: true,
+    name: state.pushName || '', text: message || '', type,
+    media: att0 ? { url: att0.url, name: att0.name } : null,
+    time: new Date().toISOString(), status: 'sent', quotedId: quotedId || null, reaction: null,
+  };
+  storeMessage(id, entry);
+  touchConversation(id, chatId, entry, true);
+  emitToTenant(id, 'whatsapp:message', entry);
+  logActivity(id, 'you', 'send_message', `To ${chatId}: ${(message || '').slice(0, 80)}`);
+  return { ok: true, to: groupJid || cleanPhone(phone), chatId, messageId: sentKey };
 };
 
-export const getGroups = async (tenantId) => {
+export const reactToMessage = async (tenantId, chatId, messageId, emoji) => {
   const id = cleanTenantId(tenantId);
   const state = sessions.get(id);
   if (!state?.sock || state.status !== 'CONNECTED') throw new Error('Not connected. Scan QR first.');
+  await state.sock.sendMessage(chatId, { react: { text: emoji || '', key: { remoteJid: chatId, id: messageId, fromMe: false } } });
+  const list = db.messages[id] || [];
+  const stored = list.find(x => x.id === messageId);
+  if (stored) { stored.reaction = emoji || null; persist('messages'); }
+  return { ok: true };
+};
+
+export const forwardMessage = async (tenantId, messageId, toChatId) => {
+  const id = cleanTenantId(tenantId);
+  const state = sessions.get(id);
+  if (!state?.sock || state.status !== 'CONNECTED') throw new Error('Not connected. Scan QR first.');
+  const stored = (db.messages[id] || []).find(x => x.id === messageId);
+  if (!stored) throw new Error('Message not found.');
+  // Baileys forward needs the original protobuf; we only persist text/caption, so
+  // forward as a fresh message carrying the same content (marked forwarded).
+  const text = stored.text ? `Forwarded: ${stored.text}` : `Forwarded [${stored.type}]`;
+  const res = await state.sock.sendMessage(toChatId, { text });
+  return { ok: true, forwardedVia: 'resend', messageId: res?.key?.id || null };
+};
+
+export const getProfilePic = async (tenantId, chatId) => {
+  const id = cleanTenantId(tenantId);
+  const state = sessions.get(id);
+  if (!state?.sock || state.status !== 'CONNECTED') return { url: null, available: false, reason: 'not connected' };
+  try {
+    const url = await state.sock.profilePictureUrl(chatId, 'image');
+    return { url: url || null, available: !!url };
+  } catch (e) {
+    // WhatsApp hides profile pictures for privacy / non-contacts — expected, not an error.
+    return { url: null, available: false, reason: 'hidden by WhatsApp privacy' };
+  }
+};
+
+export const getPresence = (tenantId, chatId) => {
+  const id = cleanTenantId(tenantId);
+  const mem = presenceMap.get(id)?.get(chatId);
+  const stored = db.presence[id]?.[chatId];
+  const rec = mem || stored || null;
+  if (!rec) return { chatId, presence: 'unknown', lastSeen: null, updatedAt: null };
+  return { chatId, ...rec };
+};
+
+export const getGroups = async (tenantId, force = false) => {
+  const id = cleanTenantId(tenantId);
+  if (!force && db.groupsCache[id]?.length) return db.groupsCache[id];
+  const state = sessions.get(id);
+  if (!state?.sock || state.status !== 'CONNECTED') {
+    if (db.groupsCache[id]?.length) return db.groupsCache[id];
+    throw new Error('Not connected. Scan QR first.');
+  }
   const groups = await state.sock.groupFetchAllParticipating();
-  return Object.values(groups).map(g => ({ jid: g.id, name: g.subject, size: g.participants?.length || 0 }));
+  const list = Object.values(groups).map(g => ({ jid: g.id, name: g.subject, size: g.participants?.length || 0, updatedAt: new Date().toISOString() }));
+  db.groupsCache[id] = list; persist('groupsCache');
+  return list;
 };
 
 export const getSettings = (tenantId) => (db.settings && db.settings[cleanTenantId(tenantId)]) || { gapMin: 3, gapMax: 8 };
@@ -282,27 +535,78 @@ export const getAnalytics = (tenantId) => {
   return db.analytics[id] || { sent: 0, failed: 0, byDay: {}, log: [] };
 };
 
-// Campaign scheduler: send due campaigns (individual numbers AND groups)
+// Campaign scheduler: send due campaigns (individual numbers AND groups), per-target results
 export async function runDueCampaigns() {
   const now = Date.now();
   for (const tenantId of Object.keys(db.campaigns || {})) {
     const list = db.campaigns[tenantId] || [];
     for (const c of list) {
       if (c.status !== 'scheduled' || !c.scheduledAt || new Date(c.scheduledAt).getTime() > now) continue;
-      c.status = 'running'; persist('campaigns');
+      c.status = 'running'; c.results = c.results || []; persist('campaigns');
       let sent = 0, failed = 0;
       const targets = c.targetType === 'group' ? (c.groupJids || []) : (c.phones || []);
       for (const t of targets) {
+        if (c.results.some(r => r.target === t && r.ok)) continue; // don't resend successes on retry
         try {
           await sendMessage(tenantId, c.targetType === 'group' ? { groupJid: t, message: c.message, attachments: c.attachments || [] } : { phone: t, message: c.message, attachments: c.attachments || [] });
-          sent++;
-        } catch { failed++; }
+          sent++; c.results.push({ target: t, ok: true, time: new Date().toISOString() });
+        } catch (e) { failed++; c.results.push({ target: t, ok: false, time: new Date().toISOString(), error: e.message }); }
+        persist('campaigns');
         await sleep(1000);
       }
-      c.sent = sent; c.failed = failed; c.status = 'done'; c.finishedAt = new Date().toISOString();
+      c.sent = (c.results || []).filter(r => r.ok).length;
+      c.failed = (c.results || []).filter(r => !r.ok).length;
+      c.status = c.failed > 0 && c.sent === 0 ? 'failed' : 'done';
+      c.finishedAt = new Date().toISOString();
       persist('campaigns');
+      pushNotification(tenantId, 'campaign', `Campaign "${c.name}" ${c.status}`, `${c.sent} sent, ${c.failed} failed`);
+      emitToTenant(tenantId, 'whatsapp:notification', { type: 'campaign', title: `Campaign "${c.name}" ${c.status}`, body: `${c.sent} sent, ${c.failed} failed` });
+      logActivity(tenantId, 'scheduler', 'campaign_run', `${c.name}: ${c.sent} sent, ${c.failed} failed`);
     }
   }
+  // Recurring: create next occurrence when due
+  await runDueRecurring();
+}
+
+// Recurring scheduler: when a recurring schedule is due, create a campaign from its template
+export async function runDueRecurring() {
+  const now = Date.now();
+  for (const tenantId of Object.keys(db.recurring || {})) {
+    const list = db.recurring[tenantId] || [];
+    for (const r of list) {
+      if (r.status !== 'active' || !r.nextRun || new Date(r.nextRun).getTime() > now) continue;
+      const tpl = (db.templates[tenantId] || []).find(t => t.id === r.templateId);
+      if (!tpl) { r.status = 'cancelled'; persist('recurring'); continue; }
+      const campaign = {
+        id: uid(), name: `${r.name || tpl.name} (recurring)`, message: tpl.text,
+        targetType: r.targetType || 'individual', phones: r.phones || [], groupJids: r.groupJids || tpl.groupJids || [],
+        attachments: tpl.attachments || [], scheduledAt: new Date().toISOString(), status: 'scheduled',
+        createdAt: new Date().toISOString(), sent: 0, failed: 0, results: [], recurringId: r.id,
+      };
+      if (!db.campaigns[tenantId]) db.campaigns[tenantId] = [];
+      db.campaigns[tenantId].push(campaign); persist('campaigns');
+      r.lastRun = new Date().toISOString();
+      r.nextRun = nextOccurrence(r);
+      if (r.repeatUntil && r.nextRun && new Date(r.nextRun).getTime() > new Date(r.repeatUntil).getTime()) r.status = 'cancelled';
+      persist('recurring');
+    }
+  }
+}
+
+export function nextOccurrence(r) {
+  // r.time = "HH:MM"; repeat: daily|weekly|days
+  const [hh, mm] = String(r.time || '12:00').split(':').map(Number);
+  const d = new Date();
+  d.setHours(hh || 12, mm || 0, 0, 0);
+  if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+  if (r.repeat === 'weekly') {
+    const targetDay = (r.days && r.days[0] != null) ? r.days[0] : d.getDay();
+    while (d.getDay() !== targetDay || d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+  } else if (r.repeat === 'days' && Array.isArray(r.days) && r.days.length) {
+    let guard = 0;
+    while ((!r.days.includes(d.getDay()) || d.getTime() <= Date.now()) && guard++ < 8) d.setDate(d.getDate() + 1);
+  }
+  return d.toISOString();
 }
 
 export const disconnectSession = async (tenantId, wipeAuth = false) => {
@@ -326,7 +630,6 @@ export const setAutoReply = (tenantId, { enabled, replyText, keyword }) => {
   return rule;
 };
 
-// Reconnect on startup — guide: scan .wa_sessions/ for folders with valid creds.json
 export const reconnectSavedSessions = async () => {
   const base = path.join(process.cwd(), '.wa_sessions');
   if (!fs.existsSync(base)) return [];
