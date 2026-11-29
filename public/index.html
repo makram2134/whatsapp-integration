@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WhatsApp Integration — AH Vision (separate)</title>
+<title>WhatsApp Integration — AH Vision</title>
 <style>
-body{font-family:system-ui,sans-serif;max-width:640px;margin:32px auto;padding:0 16px;background:#f6f7f9;color:#111}
-.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:16px}
-button{background:#25d366;border:0;color:#fff;padding:10px 16px;border-radius:8px;cursor:pointer;font-weight:600}
+body{font-family:system-ui,sans-serif;max-width:700px;margin:24px auto;padding:0 14px;background:#f6f7f9;color:#111}
+.card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:18px;margin-bottom:14px}
+button{background:#25d366;border:0;color:#fff;padding:10px 16px;border-radius:8px;cursor:pointer;font-weight:600;margin:2px}
 button.secondary{background:#111}
 button:disabled{background:#9ca3af;cursor:not-allowed}
 input,textarea,select{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;margin:6px 0;box-sizing:border-box}
@@ -17,20 +17,44 @@ input,textarea,select{width:100%;padding:10px;border:1px solid #d1d5db;border-ra
 @keyframes spin{to{transform:rotate(360deg)}}
 #errorBox{color:#991b1b;background:#fee2e2;border-radius:8px;padding:10px;display:none;margin-top:10px}
 #codeLine{font-size:22px;font-weight:700;letter-spacing:2px}
+.step{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;margin:6px 0}
+.step b{color:#166534}
+.tpl{background:#f3f4f6;border:1px solid #e5e7eb;border-radius:8px;padding:6px 10px;margin:3px;display:inline-block;cursor:pointer;font-size:13px}
+.msg{border-bottom:1px solid #eee;padding:8px 0}
+.hist{font-size:13px;border-bottom:1px solid #eee;padding:6px 0}
+.stat{display:inline-block;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px 14px;margin:4px;text-align:center}
+.stat b{font-size:20px;display:block}
+h3{margin:6px 0}
+.row{display:flex;gap:8px}.row>*{flex:1}
 </style>
-<script src="https://cdn.socket.io/4.8.4/socket.io.min.js"></script></head>
-<body>
+<script src="https://cdn.socket.io/4.8.4/socket.io.min.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+</head><body>
 <h1>WhatsApp Integration</h1>
-<p class="muted">Standalone — separate from ahstore.site.je.</p>
+<p class="muted">Standalone — separate from ahstore.site.je. Beginner friendly dashboard.</p>
+
 <div class="card">
-  <label class="muted">Tenant (customer / number)</label>
-  <select id="tenantSelect" onchange="changeTenant(this.value)">
-    <option value="main">main</option>
-  </select>
-  <input id="tenantNew" placeholder="New tenant name, e.g. shop2">
-  <button class="secondary" onclick="addTenant()">Add tenant</button>
-  <p class="muted">Har tenant ka apna alag WhatsApp login hota hai (alag QR, alag number).</p>
+  <h3>📊 Dashboard</h3>
+  <div id="stats"><span class="stat"><b id="stSent">0</b>Sent</span><span class="stat"><b id="stFailed">0</b>Failed</span><span class="stat"><b id="stContacts">0</b>Contacts</span><span class="stat"><b id="stCampaigns">0</b>Campaigns</span></div>
+  <p class="muted" id="stToday"></p>
+  <button class="secondary" onclick="loadAll()">Refresh dashboard</button>
 </div>
+
+<div class="card">
+  <h3>🚀 Shuru kaise karein? (3 steps)</h3>
+  <div class="step"><b>Step 1:</b> Neeche <b>Connect (QR)</b> dabayein, QR aayega.</div>
+  <div class="step"><b>Step 2:</b> WhatsApp → <b>Settings → Linked Devices → Link a device</b> → QR scan karein.</div>
+  <div class="step"><b>Step 3:</b> Status <b>CONNECTED</b> ho jaye to message bhejein. Bas!</div>
+  <p class="muted">QR nahi? <b>Pairing code</b> use karein — number daalein, code WhatsApp mein <b>Link with phone number</b> mein daal dein.</p>
+</div>
+
+<div class="card">
+  <label class="muted">Tenant (customer / number) — har tenant ka apna alag WhatsApp login</label>
+  <select id="tenantSelect" onchange="changeTenant(this.value)"><option value="main">main</option></select>
+  <input id="tenantNew" placeholder="New tenant, e.g. shop2">
+  <button class="secondary" onclick="addTenant()">Add tenant</button>
+</div>
+
 <div class="card">
   <span class="badge" id="statusBadge">DISCONNECTED</span>
   <p id="statusLine" class="muted">Connect button dabayein.</p>
@@ -43,90 +67,245 @@ input,textarea,select{width:100%;padding:10px;border:1px solid #d1d5db;border-ra
     <button id="retryBtn" class="secondary" onclick="doConnect(true)" style="display:none">Retry</button>
     <button class="secondary" onclick="doDisconnect()">Disconnect</button>
   </p>
-  <p class="muted">WhatsApp &gt; Linked Devices &gt; Link a device &gt; scan the QR above.</p>
   <hr>
   <h3>Pairing code (phone se link)</h3>
   <input id="pairPhone" placeholder="Phone, e.g. 03176182553">
   <button class="secondary" onclick="doPair()">Get pairing code</button>
-  <p class="muted">Code WhatsApp &gt; Linked Devices &gt; Link with phone number mein daalein.</p>
 </div>
+
 <div class="card">
-  <h3>Send message</h3>
+  <h3>⚙️ Random gap (anti-ban)</h3>
+  <p class="muted">Har message ke beech random gap — kitne second se kitne second tak? Default 3–8 second.</p>
+  <div class="row"><input id="gapMin" type="number" min="1" value="3" placeholder="Min sec"><input id="gapMax" type="number" min="1" value="8" placeholder="Max sec"></div>
+  <button class="secondary" onclick="saveSettings()">Save gap</button>
+  <span id="gapResult" class="muted"></span>
+</div>
+
+<div class="card">
+  <h3>💬 Send message</h3>
   <input id="toPhone" placeholder="To phone, e.g. 03176182553">
   <textarea id="msg" rows="3" placeholder="Message..."></textarea>
+  <p class="muted">Template — dabayein, message bhar jayega:</p>
+  <div id="templates"></div>
   <input id="attUrl" placeholder="Attachment URL (optional) — photo ya PDF ka link">
   <input id="attName" placeholder="Attachment name (optional), e.g. photo.jpg / file.pdf">
-  <p class="muted">Photo (png/jpg/webp) picture ki tarah jayegi, baaki files PDF document ki tarah.</p>
   <button id="sendBtn" onclick="doSend()">Send</button>
   <button class="secondary" onclick="openWaMe()">Open in WhatsApp (wa.me fallback)</button>
   <p id="sendResult" class="muted"></p>
 </div>
+
+<div class="card">
+  <h3>👥 Contacts (CRM)</h3>
+  <div class="row"><input id="cName" placeholder="Name"><input id="cPhone" placeholder="Phone, e.g. 03176182553"></div>
+  <input id="cTags" placeholder="Tags, e.g. customer, vip">
+  <input id="cNotes" placeholder="Notes">
+  <button class="secondary" onclick="addContact()">Add contact</button>
+  <p class="muted">Excel se import: .xlsx file chunayein — columns: <b>Name, Phone, Tags</b></p>
+  <input type="file" id="excelFile" accept=".xlsx,.xls,.csv">
+  <button class="secondary" onclick="importExcel()">Import Excel</button>
+  <span id="importResult" class="muted"></span>
+  <input id="cSearch" placeholder="Search contacts..." oninput="renderContacts()">
+  <div id="contacts"><p class="muted">No contacts yet.</p></div>
+</div>
+
+<div class="card">
+  <h3>📣 Campaigns — Bulk marketing + Schedule</h3>
+  <input id="campName" placeholder="Campaign name, e.g. Eid Offer">
+  <textarea id="campMsg" rows="3" placeholder="Campaign message..."></textarea>
+  <label class="muted">Send to:</label>
+  <select id="campTarget" onchange="toggleCampTarget()">
+    <option value="individual">Individual numbers (neeche list ya contacts)</option>
+    <option value="group">WhatsApp Groups (schedule par group mein post)</option>
+  </select>
+  <div id="campPhonesWrap"><textarea id="campPhones" rows="3" placeholder="Ek number per line"></textarea>
+  <button class="secondary" onclick="fillCampFromContacts()">Use all contacts</button></div>
+  <div id="campGroupsWrap" style="display:none">
+    <button class="secondary" onclick="loadGroups()">Load my groups</button>
+    <div id="groupList"><p class="muted">Pehle CONNECTED hona zaroori hai, phir Load my groups dabayein.</p></div>
+  </div>
+  <label class="muted">Schedule (khali chhodein to abhi bhejein — scheduler 30 sec mein bhej dega)</label>
+  <input id="campWhen" type="datetime-local">
+  <button onclick="createCampaign()">Create campaign</button>
+  <p id="campResult" class="muted"></p>
+  <div id="campaigns"></div>
+</div>
+
+<div class="card">
+  <h3>📥 Team Inbox — aane wale messages</h3>
+  <button class="secondary" onclick="loadInbox()">Refresh inbox</button>
+  <div id="inbox"><p class="muted">Abhi koi message nahi aaya.</p></div>
+</div>
+
+<div class="card">
+  <h3>🤖 Chatbot / AI auto-reply</h3>
+  <p class="muted">Keyword rules: agar message mein keyword aaye to wohi jawab jayega, warna default reply.</p>
+  <label><input type="checkbox" id="botEnabled" style="width:auto"> Chatbot ON karein</label>
+  <textarea id="botDefault" rows="2" placeholder="Default reply, e.g. Assalam-o-Alaikum! Aapka message mil gaya, jald reply karte hain."></textarea>
+  <div id="botRules"></div>
+  <div class="row"><input id="ruleKw" placeholder="Keyword, e.g. price"><input id="ruleReply" placeholder="Reply"></div>
+  <button class="secondary" onclick="addRule()">Add rule</button>
+  <button class="secondary" onclick="saveChatbot()">Save chatbot</button>
+  <p id="botResult" class="muted"></p>
+  <hr>
+  <h3>Auto-reply (simple)</h3>
+  <label><input type="checkbox" id="arEnabled" style="width:auto"> Auto-reply ON</label>
+  <input id="arKeyword" placeholder="Keyword (khali = har message)">
+  <textarea id="arText" rows="2" placeholder="Auto-reply message"></textarea>
+  <button class="secondary" onclick="saveAutoReply()">Save auto-reply</button>
+  <p id="arResult" class="muted"></p>
+</div>
+
+<div class="card">
+  <h3>📈 Delivery analytics</h3>
+  <div id="analytics"><p class="muted">No data yet.</p></div>
+</div>
+
+<div class="card">
+  <h3>🕘 Sent history (is browser mein save)</h3>
+  <div id="history"><p class="muted">Abhi kuch nahi bheja.</p></div>
+  <button class="secondary" onclick="clearHistory()">Clear history</button>
+</div>
+
 <script>
 let tenant = new URLSearchParams(location.search).get('tenant') || 'main';
-function saveTenants(list){ localStorage.setItem('wa_tenants', JSON.stringify(list)); }
-function loadTenants(){ try { return JSON.parse(localStorage.getItem('wa_tenants')||'["main"]'); } catch(e){ return ['main']; } }
-function renderTenants(){
-  const sel = document.getElementById('tenantSelect');
-  sel.innerHTML = '';
-  loadTenants().forEach(t => { const o=document.createElement('option'); o.value=t; o.textContent=t; sel.appendChild(o); });
-  sel.value = tenant;
+let contactsCache = [], botRulesCache = [];
+const TEMPLATES = {
+  'Salam': 'Assalam-o-Alaikum! AH Vision se baat kar raha hun. Kaise madad kar sakta hun?',
+  'Order confirm': 'Assalam-o-Alaikum! Aapka order confirm ho gaya hai. Shukriya!',
+  'Price': 'Assalam-o-Alaikum! Price ki details ye hain. Koi aur sawal ho to batayein.',
+  'Thank you': 'Shukriya! Aapke message ka jawab jald milega.',
+  'Reminder': 'Assalam-o-Alaikum! Ye ek friendly reminder hai. Koi madad chahiye to batayein.'
+};
+function renderTemplates(){
+  const d = document.getElementById('templates'); d.innerHTML='';
+  Object.keys(TEMPLATES).forEach(k => { const s=document.createElement('span'); s.className='tpl'; s.textContent=k; s.onclick=()=>{ document.getElementById('msg').value=TEMPLATES[k]; }; d.appendChild(s); });
 }
-function addTenant(){
-  const v = document.getElementById('tenantNew').value.trim().replace(/[^a-zA-Z0-9_-]/g,'');
-  if(!v) return;
-  const list = loadTenants(); if(!list.includes(v)) list.push(v);
-  saveTenants(list); tenant = v; renderTenants();
-  location.search = '?tenant=' + encodeURIComponent(v);
-}
-function changeTenant(v){ tenant = v; location.search = '?tenant=' + encodeURIComponent(v); }
+renderTemplates();
+function saveTenants(l){ localStorage.setItem('wa_tenants', JSON.stringify(l)); }
+function loadTenants(){ try{ return JSON.parse(localStorage.getItem('wa_tenants')||'["main"]'); }catch(e){ return ['main']; } }
+function renderTenants(){ const sel=document.getElementById('tenantSelect'); sel.innerHTML=''; loadTenants().forEach(t=>{ const o=document.createElement('option'); o.value=t; o.textContent=t; sel.appendChild(o); }); sel.value=tenant; }
+function addTenant(){ const v=document.getElementById('tenantNew').value.trim().replace(/[^a-zA-Z0-9_-]/g,''); if(!v) return; const l=loadTenants(); if(!l.includes(v)) l.push(v); saveTenants(l); tenant=v; renderTenants(); location.search='?tenant='+encodeURIComponent(v); }
+function changeTenant(v){ tenant=v; location.search='?tenant='+encodeURIComponent(v); }
 renderTenants();
 const socket = io({ withCredentials: true });
 socket.on('connect', () => socket.emit('join:tenant', tenant));
-socket.on('whatsapp:qr', d => { document.getElementById('qr').innerHTML = '<img src="'+d.qrCode+'">'; });
+socket.on('whatsapp:qr', d => { document.getElementById('qr').innerHTML='<img src="'+d.qrCode+'">'; });
 socket.on('whatsapp:status', d => setStatus(d));
-socket.on('whatsapp:ready', d => { document.getElementById('phoneLine').textContent = 'Connected: ' + (d.phoneNumber||''); });
-socket.on('whatsapp:authenticated', () => { document.getElementById('statusLine').textContent = 'Linking...'; });
+socket.on('whatsapp:ready', d => { document.getElementById('phoneLine').textContent='Connected: '+(d.phoneNumber||''); });
+socket.on('whatsapp:authenticated', () => { document.getElementById('statusLine').textContent='Linking...'; });
 socket.on('whatsapp:disconnected', () => { document.getElementById('phoneLine').textContent=''; });
+socket.on('whatsapp:message', () => loadInbox());
 function setStatus(d){
-  const badge = document.getElementById('statusBadge');
-  const line = document.getElementById('statusLine');
-  const err = document.getElementById('errorBox');
-  const retry = document.getElementById('retryBtn');
-  badge.textContent = d.status;
-  badge.className = 'badge' + (d.status==='CONNECTED' ? ' connected' : d.status==='FAILED' ? ' failed' : '');
-  document.getElementById('sendBtn').disabled = d.status !== 'CONNECTED';
-  err.style.display = 'none'; retry.style.display = 'none';
+  const badge=document.getElementById('statusBadge'), line=document.getElementById('statusLine'), err=document.getElementById('errorBox'), retry=document.getElementById('retryBtn');
+  badge.textContent=d.status; badge.className='badge'+(d.status==='CONNECTED'?' connected':d.status==='FAILED'?' failed':'');
+  document.getElementById('sendBtn').disabled=d.status!=='CONNECTED';
+  err.style.display='none'; retry.style.display='none';
   if(d.status==='DISCONNECTED'){ line.textContent='Connect button dabayein.'; document.getElementById('qr').innerHTML=''; }
   if(d.status==='INITIALIZING'){ line.innerHTML='<span class="spinner"></span> Starting up, WhatsApp se connect ho raha hai...'; }
   if(d.status==='QR_READY'){ line.textContent='QR ready hai — scan karein.'; }
   if(d.status==='CODE_READY'){ line.textContent='Pairing code ready hai — neeche code dekhein.'; }
   if(d.status==='AUTHENTICATING'){ line.textContent='Linking... setup complete ho raha hai.'; }
   if(d.status==='CONNECTED'){ line.textContent='✅ Green tick — ready to send messages.'; document.getElementById('qr').innerHTML=''; }
-  if(d.status==='FAILED'){
-    line.textContent='❌ Kuch ghalat ho gaya.';
-    err.style.display='block'; err.textContent = d.error || 'Startup timed out. Retry dabayein.';
-    retry.style.display='inline-block';
-  }
+  if(d.status==='FAILED'){ line.textContent='❌ Kuch ghalat ho gaya.'; err.style.display='block'; err.textContent=d.error||'Startup timed out. Retry dabayein.'; retry.style.display='inline-block'; }
   if(d.phoneNumber) document.getElementById('phoneLine').textContent='Connected: '+d.phoneNumber;
 }
-async function api(p, body){ const r = await fetch('/api/whatsapp'+p+'?tenant='+tenant, {method: body? 'POST':'GET', headers:{'Content-Type':'application/json'}, body: body? JSON.stringify(body): undefined}); return r.json(); }
-async function refresh(){ const r = await api('/status'); if(r.data) setStatus(r.data); if(r.data?.qrCode) document.getElementById('qr').innerHTML='<img src="'+r.data.qrCode+'">'; if(r.data?.pairingCode) document.getElementById('codeLine').textContent=r.data.pairingCode; }
-async function doConnect(force){ await api('/connect', force? {force:true} : {}); refresh(); }
-async function doDisconnect(){ await api('/disconnect', {wipeAuth:false}); refresh(); }
-async function doPair(){ const phone=document.getElementById('pairPhone').value; const r=await api('/pair-code',{phoneNumber:phone}); document.getElementById('codeLine').textContent = r.data?.pairingCode || r.error || ''; }
-function cleanPhone(v){ let d=(v||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); if(d.length===11 && d.startsWith('0')) d='92'+d.slice(1); else if(d.length===10 && d.startsWith('3')) d='92'+d; return d; }
+async function api(p, body){ const r=await fetch('/api/whatsapp'+p+'?tenant='+tenant,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}); return r.json(); }
+async function crm(p, body, method){
+  const r=await fetch('/api/crm'+p+'?tenant='+tenant,{method:method||(body?'POST':'GET'),headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}); return r.json();
+}
+async function refresh(){ const r=await api('/status'); if(r.data) setStatus(r.data); if(r.data?.qrCode) document.getElementById('qr').innerHTML='<img src="'+r.data.qrCode+'">'; if(r.data?.pairingCode) document.getElementById('codeLine').textContent=r.data.pairingCode; }
+async function doConnect(f){ await api('/connect', f?{force:true}:{}); refresh(); }
+async function doDisconnect(){ await api('/disconnect',{wipeAuth:false}); refresh(); }
+async function doPair(){ const ph=document.getElementById('pairPhone').value; const r=await api('/pair-code',{phoneNumber:ph}); document.getElementById('codeLine').textContent=r.data?.pairingCode||r.error||''; }
+function cleanPhone(v){ let d=(v||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); if(d.length===11&&d.startsWith('0')) d='92'+d.slice(1); else if(d.length===10&&d.startsWith('3')) d='92'+d; return d; }
+function addHistory(to,text,ok){ const k='wa_history_'+tenant; let l=[]; try{ l=JSON.parse(localStorage.getItem(k)||'[]'); }catch(e){} l.unshift({to,text,ok,time:new Date().toLocaleString()}); localStorage.setItem(k,JSON.stringify(l.slice(0,50))); renderHistory(); }
+function renderHistory(){ const k='wa_history_'+tenant; let l=[]; try{ l=JSON.parse(localStorage.getItem(k)||'[]'); }catch(e){} const d=document.getElementById('history'); if(!l.length){ d.innerHTML='<p class="muted">Abhi kuch nahi bheja.</p>'; return; } d.innerHTML=l.map(h=>'<div class="hist">'+(h.ok?'✅':'❌')+' <b>'+h.to+'</b> — '+h.text.slice(0,80)+' <span class="muted">'+h.time+'</span></div>').join(''); }
+function clearHistory(){ localStorage.removeItem('wa_history_'+tenant); renderHistory(); }
+renderHistory();
 async function doSend(){
-  const atts = [];
-  const u = document.getElementById('attUrl').value.trim();
-  if(u) atts.push({ url: u, name: document.getElementById('attName').value.trim() || 'file' });
-  const r=await api('/send',{phone:document.getElementById('toPhone').value, message:document.getElementById('msg').value, attachments: atts});
-  document.getElementById('sendResult').textContent = r.status? 'Sent ✓' : ('Error: '+r.error);
+  const atts=[]; const u=document.getElementById('attUrl').value.trim(); if(u) atts.push({url:u,name:document.getElementById('attName').value.trim()||'file'});
+  const phone=document.getElementById('toPhone').value, text=document.getElementById('msg').value;
+  const r=await api('/send',{phone,message:text,attachments:atts});
+  document.getElementById('sendResult').textContent=r.status?'Sent ✓':('Error: '+r.error); addHistory(phone,text,!!r.status); loadAnalytics();
 }
-function openWaMe(){
-  const phone = cleanPhone(document.getElementById('toPhone').value);
-  const text = document.getElementById('msg').value;
-  if(!phone){ document.getElementById('sendResult').textContent='Pehle To phone daalein.'; return; }
-  window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(text), '_blank');
+function openWaMe(){ const phone=cleanPhone(document.getElementById('toPhone').value); const text=document.getElementById('msg').value; if(!phone){ document.getElementById('sendResult').textContent='Pehle To phone daalein.'; return; } window.open('https://wa.me/'+phone+'?text='+encodeURIComponent(text),'_blank'); }
+// Settings
+async function loadSettings(){ const r=await crm('/settings'); if(r.data){ document.getElementById('gapMin').value=r.data.gapMin; document.getElementById('gapMax').value=r.data.gapMax; } }
+async function saveSettings(){ const r=await crm('/settings',{gapMin:+document.getElementById('gapMin').value,gapMax:+document.getElementById('gapMax').value}); document.getElementById('gapResult').textContent=r.status?('Saved ✓ — random gap '+r.data.gapMin+'–'+r.data.gapMax+' sec'):('Error: '+r.error); }
+// Contacts
+async function loadContacts(){ const r=await crm('/contacts'); contactsCache=r.data||[]; renderContacts(); document.getElementById('stContacts').textContent=contactsCache.length; }
+function renderContacts(){
+  const q=(document.getElementById('cSearch').value||'').toLowerCase();
+  const list=contactsCache.filter(c=>(c.name+' '+c.phone+' '+(c.tags||'')).toLowerCase().includes(q));
+  const d=document.getElementById('contacts');
+  if(!list.length){ d.innerHTML='<p class="muted">No contacts yet.</p>'; return; }
+  d.innerHTML=list.map(c=>'<div class="hist"><b>'+(c.name||c.phone)+'</b> — '+c.phone+' <span class="muted">'+(c.tags||'')+' '+(c.notes||'')+'</span> <button class="secondary" onclick="msgContact(\''+c.phone+'\')">Message</button> <button class="secondary" onclick="delContact(\''+c.id+'\')">Delete</button></div>').join('');
 }
-refresh(); setInterval(refresh, 5000);
+function msgContact(p){ document.getElementById('toPhone').value=p; document.getElementById('msg').focus(); window.scrollTo(0,0); }
+async function addContact(){
+  const r=await crm('/contacts',{name:document.getElementById('cName').value,phone:document.getElementById('cPhone').value,tags:document.getElementById('cTags').value,notes:document.getElementById('cNotes').value});
+  if(!r.status) alert(r.error||'Error'); loadContacts();
+}
+async function delContact(id){ await crm('/contacts/'+id,null,'DELETE'); loadContacts(); }
+async function importExcel(){
+  const f=document.getElementById('excelFile').files[0]; if(!f){ document.getElementById('importResult').textContent='Pehle file chunayein.'; return; }
+  const data=await f.arrayBuffer(); const wb=XLSX.read(data); const ws=wb.Sheets[wb.SheetNames[0]];
+  const rows=XLSX.utils.sheet_to_json(ws);
+  const r=await crm('/contacts/import',{contacts:rows});
+  document.getElementById('importResult').textContent=r.status?('Imported ✓ '+r.data.added+' new contacts'):('Error: '+r.error); loadContacts();
+}
+// Campaigns + groups
+function toggleCampTarget(){ const g=document.getElementById('campTarget').value==='group'; document.getElementById('campGroupsWrap').style.display=g?'block':'none'; document.getElementById('campPhonesWrap').style.display=g?'none':'block'; }
+function fillCampFromContacts(){ document.getElementById('campPhones').value=contactsCache.map(c=>c.phone).join('\n'); }
+async function loadGroups(){
+  const r=await crm('/groups'); const d=document.getElementById('groupList');
+  if(!r.status){ d.innerHTML='<p class="muted">Error: '+r.error+'</p>'; return; }
+  if(!r.data.length){ d.innerHTML='<p class="muted">Koi group nahi mila — aap jin groups mein hain woh yahan aayenge.</p>'; return; }
+  d.innerHTML=r.data.map(g=>'<label><input type="checkbox" class="grpChk" value="'+g.jid+'" style="width:auto"> '+g.name+' ('+g.size+' members)</label><br>').join('');
+}
+async function createCampaign(){
+  const target=document.getElementById('campTarget').value;
+  const phones=document.getElementById('campPhones').value.split(/[\n,]+/).map(s=>s.trim()).filter(Boolean);
+  const groupJids=[...document.querySelectorAll('.grpChk:checked')].map(e=>e.value);
+  const when=document.getElementById('campWhen').value;
+  const r=await crm('/campaigns',{name:document.getElementById('campName').value,message:document.getElementById('campMsg').value,targetType:target,phones,groupJids,scheduledAt:when?new Date(when).toISOString():null});
+  document.getElementById('campResult').textContent=r.status?('Campaign created ✓ — '+(when?'scheduled for '+when:'sending within 30 sec')):('Error: '+r.error);
+  loadCampaigns();
+}
+async function loadCampaigns(){
+  const r=await crm('/campaigns'); const list=r.data||[]; document.getElementById('stCampaigns').textContent=list.length;
+  const d=document.getElementById('campaigns');
+  if(!list.length){ d.innerHTML='<p class="muted">No campaigns yet.</p>'; return; }
+  d.innerHTML=list.map(c=>'<div class="hist"><b>'+c.name+'</b> — '+c.status+' • '+(c.targetType==='group'?'Groups: '+(c.groupJids||[]).length:'Numbers: '+(c.phones||[]).length)+' • Sent '+c.sent+' / Failed '+c.failed+' • '+(c.scheduledAt?new Date(c.scheduledAt).toLocaleString():'')+' <button class="secondary" onclick="delCampaign(\''+c.id+'\')">Delete</button></div>').join('');
+}
+async function delCampaign(id){ await crm('/campaigns/'+id,null,'DELETE'); loadCampaigns(); }
+// Inbox (team)
+async function loadInbox(){
+  const r=await api('/messages'); const meta=(await crm('/inbox-meta')).data||{}; const list=r.data||[];
+  const d=document.getElementById('inbox');
+  if(!list.length){ d.innerHTML='<p class="muted">Abhi koi message nahi aaya.</p>'; return; }
+  d.innerHTML=list.map(m=>{ const mt=meta[m.id]||{}; return '<div class="msg"><b>'+(m.name||m.from)+'</b> <span class="muted">'+m.from+' • '+new Date(m.time).toLocaleString()+'</span><br>'+m.text+'<br><span class="muted">Agent: '+(mt.agent||'unassigned')+' • Status: '+(mt.status||'open')+'</span><br><input placeholder="Agent name" id="ag-'+m.id+'" value="'+(mt.agent||'')+'" style="width:45%;display:inline-block"> <select id="st-'+m.id+'" style="width:45%;display:inline-block"><option '+(mt.status!=='closed'?'selected':'')+'>open</option><option '+(mt.status==='closed'?'selected':'')+'>closed</option></select> <button class="secondary" onclick="assignMsg(\''+m.id+'\')">Assign</button> <button class="secondary" onclick="replyTo(\''+m.from+'\')">Reply</button></div>'; }).join('');
+}
+async function assignMsg(id){ const agent=document.getElementById('ag-'+id).value, status=document.getElementById('st-'+id).value; await crm('/inbox/'+id+'/assign',{agent,status}); loadInbox(); }
+function replyTo(from){ document.getElementById('toPhone').value=from; document.getElementById('msg').focus(); window.scrollTo(0,0); }
+// Chatbot
+function renderBotRules(){ document.getElementById('botRules').innerHTML=botRulesCache.map((r,i)=>'<div class="hist"><b>'+r.keyword+'</b> → '+r.reply+' <button class="secondary" onclick="delRule('+i+')">Delete</button></div>').join('')||'<p class="muted">No rules yet.</p>'; }
+function addRule(){ const kw=document.getElementById('ruleKw').value.trim(), rp=document.getElementById('ruleReply').value.trim(); if(!kw||!rp) return; botRulesCache.push({keyword:kw,reply:rp}); document.getElementById('ruleKw').value=''; document.getElementById('ruleReply').value=''; renderBotRules(); }
+function delRule(i){ botRulesCache.splice(i,1); renderBotRules(); }
+async function loadChatbot(){ const r=await crm('/chatbot'); if(r.data){ document.getElementById('botEnabled').checked=!!r.data.enabled; document.getElementById('botDefault').value=r.data.defaultReply||''; botRulesCache=r.data.rules||[]; renderBotRules(); } }
+async function saveChatbot(){ const r=await crm('/chatbot',{enabled:document.getElementById('botEnabled').checked,defaultReply:document.getElementById('botDefault').value,rules:botRulesCache}); document.getElementById('botResult').textContent=r.status?'Saved ✓':'Error: '+r.error; }
+async function loadAutoReply(){ const r=await api('/auto-reply'); if(r.data){ document.getElementById('arEnabled').checked=!!r.data.enabled; document.getElementById('arKeyword').value=r.data.keyword||''; document.getElementById('arText').value=r.data.replyText||''; } }
+async function saveAutoReply(){ const r=await api('/auto-reply',{enabled:document.getElementById('arEnabled').checked,keyword:document.getElementById('arKeyword').value,replyText:document.getElementById('arText').value}); document.getElementById('arResult').textContent=r.status?'Saved ✓':('Error: '+r.error); }
+// Analytics
+async function loadAnalytics(){
+  const r=await crm('/analytics'); const a=r.data||{sent:0,failed:0,byDay:{},log:[]};
+  document.getElementById('stSent').textContent=a.sent||0; document.getElementById('stFailed').textContent=a.failed||0;
+  const today=new Date().toISOString().slice(0,10); const t=a.byDay&&a.byDay[today]?a.byDay[today]:{sent:0,failed:0};
+  document.getElementById('stToday').textContent='Aaj: '+t.sent+' sent, '+t.failed+' failed.';
+  const d=document.getElementById('analytics');
+  const days=Object.keys(a.byDay||{}).sort().slice(-7);
+  d.innerHTML='<p>'+days.map(day=>day+': '+(a.byDay[day].sent||0)+' sent / '+(a.byDay[day].failed||0)+' failed').join('<br>')+'</p>'+(a.log||[]).slice(0,10).map(l=>'<div class="hist">'+(l.ok?'✅':'❌')+' <b>'+l.to+'</b> — '+l.text.slice(0,60)+' <span class="muted">'+new Date(l.time).toLocaleString()+'</span></div>').join('');
+}
+async function loadAll(){ loadContacts(); loadCampaigns(); loadAnalytics(); loadChatbot(); loadAutoReply(); loadSettings(); loadInbox(); }
+refresh(); loadAll(); setInterval(refresh,5000); setInterval(loadInbox,15000);
 </script></body></html>
