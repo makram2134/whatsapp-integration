@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WhatsApp Integration — AH Vision (separate)</title>
+<style>body{font-family:system-ui,sans-serif;max-width:640px;margin:32px auto;padding:0 16px;background:#f6f7f9;color:#111} .card{background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:20px;margin-bottom:16px} button{background:#25d366;border:0;color:#fff;padding:10px 16px;border-radius:8px;cursor:pointer;font-weight:600} button.secondary{background:#111} input,textarea{width:100%;padding:10px;border:1px solid #d1d5db;border-radius:8px;margin:6px 0;box-sizing:border-box} .badge{display:inline-block;padding:4px 10px;border-radius:999px;background:#eee;font-weight:600} #qr img{max-width:280px;width:100%} .muted{color:#666;font-size:13px}</style>
+<script src="https://cdn.socket.io/4.8.4/socket.io.min.js"></script></head>
+<body>
+<h1>WhatsApp Integration</h1>
+<p class="muted">Standalone — separate from ahstore.site.je. Tenant: <b id="tenantLabel">main</b></p>
+<div class="card">
+  <span class="badge" id="statusBadge">DISCONNECTED</span>
+  <p id="phoneLine" class="muted"></p>
+  <div id="qr"></div>
+  <p id="codeLine" style="font-size:22px;font-weight:700;letter-spacing:2px"></p>
+  <p><button onclick="doConnect()">Connect (QR)</button>
+  <button class="secondary" onclick="doDisconnect()">Disconnect</button></p>
+  <p class="muted">WhatsApp &gt; Linked Devices &gt; Link a device &gt; scan the QR above.</p>
+  <hr>
+  <h3>Pairing code (phone se link)</h3>
+  <input id="pairPhone" placeholder="Phone, e.g. 03176182553">
+  <button class="secondary" onclick="doPair()">Get pairing code</button>
+  <p class="muted">Code WhatsApp &gt; Linked Devices &gt; Link with phone number mein daalein.</p>
+</div>
+<div class="card">
+  <h3>Send message</h3>
+  <input id="toPhone" placeholder="To phone, e.g. 03176182553">
+  <textarea id="msg" rows="3" placeholder="Message..."></textarea>
+  <button onclick="doSend()">Send</button>
+  <p id="sendResult" class="muted"></p>
+</div>
+<script>
+const tenant = new URLSearchParams(location.search).get('tenant') || 'main';
+document.getElementById('tenantLabel').textContent = tenant;
+const socket = io({ withCredentials: true });
+socket.on('connect', () => socket.emit('join:tenant', tenant));
+socket.on('whatsapp:qr', d => { document.getElementById('qr').innerHTML = '<img src="'+d.qrCode+'">'; });
+socket.on('whatsapp:status', d => setStatus(d));
+socket.on('whatsapp:ready', d => { document.getElementById('phoneLine').textContent = 'Connected: ' + (d.phoneNumber||''); });
+function setStatus(d){ document.getElementById('statusBadge').textContent = d.status; if(d.status!=='QR_READY') document.getElementById('qr').innerHTML=''; if(d.phoneNumber) document.getElementById('phoneLine').textContent='Connected: '+d.phoneNumber; }
+async function api(p, body){ const r = await fetch('/api/whatsapp'+p+'?tenant='+tenant, {method: body? 'POST':'GET', headers:{'Content-Type':'application/json'}, body: body? JSON.stringify(body): undefined}); return r.json(); }
+async function refresh(){ const r = await api('/status'); if(r.data) setStatus(r.data); if(r.data?.qrCode) document.getElementById('qr').innerHTML='<img src="'+r.data.qrCode+'">'; if(r.data?.pairingCode) document.getElementById('codeLine').textContent=r.data.pairingCode; }
+async function doConnect(){ await api('/connect', {}); refresh(); }
+async function doDisconnect(){ await api('/disconnect', {wipeAuth:false}); refresh(); }
+async function doPair(){ const phone=document.getElementById('pairPhone').value; const r=await api('/pair-code',{phoneNumber:phone}); document.getElementById('codeLine').textContent = r.data?.pairingCode || r.error || ''; }
+async function doSend(){ const r=await api('/send',{phone:document.getElementById('toPhone').value, message:document.getElementById('msg').value}); document.getElementById('sendResult').textContent = r.status? 'Sent ✓' : ('Error: '+r.error); }
+refresh(); setInterval(refresh, 5000);
+</script></body></html>

@@ -1,0 +1,26 @@
+import http from 'http';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import express from 'express';
+import { initSocket } from './core/socket.js';
+import whatsappRoutes from './routes/whatsapp.routes.js';
+import { reconnectSavedSessions } from './services/whatsapp.service.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = process.env.PORT || 3000;
+const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
+
+const app = express();
+app.use(express.json({ limit: '2mb' }));
+app.use(express.static(path.join(__dirname, '..', 'public')));
+
+app.get('/health', (req, res) => res.json({ ok: true, service: 'whatsapp-integration', time: new Date().toISOString() }));
+app.use('/api/whatsapp', whatsappRoutes);
+
+const server = http.createServer(app);
+initSocket(server, CORS_ORIGIN);
+
+server.listen(PORT, () => {
+  console.log(`WhatsApp Integration running on http://localhost:${PORT}`);
+  reconnectSavedSessions().then((t) => { if (t.length) console.log('Reconnecting saved sessions:', t.join(', ')); });
+});

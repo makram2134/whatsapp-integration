@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: whatsapp-integration
+    env: node
+    buildCommand: npm install
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: CORS_ORIGIN
+        value: "*"
+    # Free plan: service sleeps after inactivity and has NO persistent disk,
+    # so a restart logs WhatsApp out (scan QR again). For 24/7 + saved login,
+    # upgrade to Starter ($7/mo) and add a 1 GB disk mounted at
+    # /opt/render/project/src/.wa_sessions
+    plan: free

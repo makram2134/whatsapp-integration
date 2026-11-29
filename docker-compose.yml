@@ -1,0 +1,12 @@
+services:
+  whatsapp:
+    build: .
+    ports:
+      - "3000:3000"
+    volumes:
+      - wa_sessions:/app/.wa_sessions
+    environment:
+      - PORT=3000
+    restart: unless-stopped
+volumes:
+  wa_sessions:
