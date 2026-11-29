@@ -681,13 +681,49 @@ export const getAnalytics = (tenantId) => {
   return db.analytics[id] || { sent: 0, failed: 0, byDay: {}, log: [] };
 };
 
-// Campaign scheduler: send due campaigns (individual numbers AND groups), per-target results
+// Campaign scheduler: send due campaigns (individual numbers AND groups), per-target results.
+// v5.5: campaigns with a `targets` array (One-Click Auto Sender) send each target at its
+// own sendAt (random gaps), up to 3 due targets per campaign per 30s tick. If WhatsApp
+// is not connected, targets stay pending — they are NEVER marked failed while offline.
 export async function runDueCampaigns() {
   const now = Date.now();
   for (const tenantId of Object.keys(db.campaigns || {})) {
     const list = db.campaigns[tenantId] || [];
+    const connected = sessions.get(tenantId)?.status === 'CONNECTED';
     for (const c of list) {
-      if (c.status !== 'scheduled' || !c.scheduledAt || new Date(c.scheduledAt).getTime() > now) continue;
+      if (c.status === 'paused' || c.status === 'done' || c.status === 'failed') continue;
+      if (c.status !== 'scheduled' && c.status !== 'running') continue;
+      if (!connected) continue; // offline: leave everything pending, keep trying later ticks
+      // ---- new-style (v5.5 auto-send): per-target sendAt ----
+      if (Array.isArray(c.targets) && c.targets.length) {
+        const due = c.targets.filter(t => t.status === 'pending' && new Date(t.sendAt).getTime() <= now).slice(0, 3);
+        if (!due.length) continue;
+        if (c.status === 'scheduled') { c.status = 'running'; persist('campaigns'); }
+        for (const t of due) {
+          try {
+            await sendMessage(tenantId, t.kind === 'group' ? { groupJid: t.target, message: c.message, attachments: c.attachments || [] } : { phone: t.target, message: c.message, attachments: c.attachments || [] });
+            t.status = 'sent'; t.sentAt = new Date().toISOString();
+            c.results = c.results || []; c.results.push({ target: t.target, ok: true, time: t.sentAt });
+          } catch (e) {
+            t.status = 'failed'; t.sentAt = new Date().toISOString(); t.error = e.message;
+            c.results = c.results || []; c.results.push({ target: t.target, ok: false, time: t.sentAt, error: e.message });
+          }
+          persist('campaigns');
+        }
+        c.sent = c.targets.filter(t => t.status === 'sent').length;
+        c.failed = c.targets.filter(t => t.status === 'failed').length;
+        if (c.targets.every(t => t.status !== 'pending')) {
+          c.status = c.failed > 0 && c.sent === 0 ? 'failed' : 'done';
+          c.finishedAt = new Date().toISOString();
+          persist('campaigns');
+          pushNotification(tenantId, 'campaign', `Campaign "${c.name}" ${c.status}`, `${c.sent} sent, ${c.failed} failed`);
+          emitToTenant(tenantId, 'whatsapp:notification', { type: 'campaign', title: `Campaign "${c.name}" ${c.status}`, body: `${c.sent} sent, ${c.failed} failed` });
+          logActivity(tenantId, 'scheduler', 'campaign_run', `${c.name}: ${c.sent} sent, ${c.failed} failed`);
+        } else persist('campaigns');
+        continue;
+      }
+      // ---- legacy campaigns (no targets array): old all-at-once behaviour ----
+      if (!c.scheduledAt || new Date(c.scheduledAt).getTime() > now) continue;
       c.status = 'running'; c.results = c.results || []; persist('campaigns');
       let sent = 0, failed = 0;
       const targets = c.targetType === 'group' ? (c.groupJids || []) : (c.phones || []);
@@ -753,6 +789,36 @@ export function nextOccurrence(r) {
     while ((!r.days.includes(d.getDay()) || d.getTime() <= Date.now()) && guard++ < 8) d.setDate(d.getDate() + 1);
   }
   return d.toISOString();
+}
+
+// ---- v5.5 One-Click Auto Sender: per-target send times (anti-ban random gaps) ----
+// targets: [{target, kind:'group'|'phone', name?}] (no sendAt yet)
+// Returns the same targets with sendAt (ISO), status 'pending', sentAt null, error null.
+// 'scheduled': first target at scheduledAt, each next one previous + random gap.
+// 'now-random': targets spread randomly across the next windowMinutes (sorted ascending),
+// so nothing goes out all at once.
+const randBetween = (min, max) => min + Math.random() * (max - min);
+const gapToMs = (gapMin, gapMax, unit) => Math.round(randBetween(gapMin, gapMax) * (unit === 'minutes' ? 60000 : 1000));
+
+export function staggerTargets(targets, opts = {}) {
+  const { sendMode, scheduledAt, gapMin = 1, gapMax = 2, gapUnit = 'minutes', windowMinutes = 10 } = opts;
+  const now = Date.now();
+  if (sendMode === 'scheduled') {
+    let t = new Date(scheduledAt).getTime();
+    if (!Number.isFinite(t) || t <= now) t = now + 60000;
+    return targets.map((tg, i) => ({
+      ...tg,
+      sendAt: new Date(i === 0 ? t : (t += gapToMs(gapMin, gapMax, gapUnit))).toISOString(),
+      status: 'pending', sentAt: null, error: null,
+    }));
+  }
+  const windowMs = Math.max(1, Number(windowMinutes) || 10) * 60000;
+  const offsets = targets.map(() => Math.random() * windowMs).sort((a, b) => a - b);
+  return targets.map((tg, i) => ({
+    ...tg,
+    sendAt: new Date(now + offsets[i]).toISOString(),
+    status: 'pending', sentAt: null, error: null,
+  }));
 }
 
 export const disconnectSession = async (tenantId, wipeAuth = false) => {
