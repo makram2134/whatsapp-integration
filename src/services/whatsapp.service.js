@@ -12,10 +12,13 @@ import {
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { emitToTenant } from '../core/socket.js';
 import { cleanTenantId, sessionPath, cleanPhone, chatIdFor, isImageName } from './whatsapp.helpers.js';
+import { db, persist, uid } from './store.js';
 
 const pinoLogger = pino({ level: 'silent' });
 const sessions = new Map(); // tenantId -> state object
 const lastSendAt = new Map();
+const incomingMessages = new Map(); // tenantId -> [{from, name, text, time, id}] newest first, max 50
+const autoReply = new Map(); // tenantId -> {enabled, replyText, keyword}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const randomDelay = () => 3000 + Math.floor(Math.random() * 5000); // guide: 3-8 sec pacing
@@ -117,6 +120,37 @@ export const initializeSession = async (tenantId, forceNew = false) => {
       }
     });
 
+    // Incoming messages: save to inbox + auto-reply if enabled
+    sock.ev.on('messages.upsert', async ({ messages }) => {
+      for (const m of messages || []) {
+        if (!m.message || m.key?.fromMe) continue;
+        const text = m.message.conversation || m.message.extendedTextMessage?.text || m.message.imageMessage?.caption || '';
+        if (!text) continue;
+        const from = (m.key?.remoteJid || '').replace('@s.whatsapp.net', '');
+        const entry = { id: m.key?.id || '', from, name: m.pushName || '', text, time: new Date().toISOString() };
+        const list = incomingMessages.get(id) || [];
+        list.unshift(entry);
+        incomingMessages.set(id, list.slice(0, 50));
+        emitToTenant(id, 'whatsapp:message', entry);
+        const rule = autoReply.get(id);
+        const bot = db.chatbot[id];
+        // Chatbot rules (v4): keyword rules first, then default reply
+        let botReply = null;
+        if (bot?.enabled) {
+          const kw = text.toLowerCase();
+          const hit = (bot.rules || []).find(r => r.keyword && kw.includes(r.keyword.toLowerCase()));
+          botReply = hit ? hit.reply : (bot.defaultReply || null);
+        }
+        if (!botReply && rule?.enabled && rule.replyText) {
+          const kw = (rule.keyword || '').trim().toLowerCase();
+          if (!kw || text.toLowerCase().includes(kw)) botReply = rule.replyText;
+        }
+        if (botReply) {
+          try { await sleep(2000); await sock.sendMessage(m.key.remoteJid, { text: botReply }); } catch {}
+        }
+      }
+    });
+
     sock.ev.on('connection.update', async (u) => {
       const { qr, connection, lastDisconnect } = u;
       if (qr) {
@@ -179,28 +213,97 @@ export const requestPairingCode = async (tenantId, rawPhone) => {
   return { pairingCode: formatted, phone };
 };
 
-export const sendMessage = async (tenantId, { phone, message, attachments = [] }) => {
+export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid }) => {
   const id = cleanTenantId(tenantId);
   const state = sessions.get(id);
   if (!state?.sock || state.status !== 'CONNECTED') throw new Error('Not connected. Scan QR first.');
-  // Pacing: guide 3-8s between sends
+  // Random gap: configurable per tenant, default 3-8s (guide anti-ban rule)
+  const settings = (db.settings && db.settings[id]) || { gapMin: 3, gapMax: 8 };
+  const gapMin = Math.max(1, Number(settings.gapMin) || 3);
+  const gapMax = Math.max(gapMin, Number(settings.gapMax) || 8);
   const last = lastSendAt.get(id) || 0;
-  const wait = randomDelay() - (Date.now() - last);
-  if (wait > 0 && last) await sleep(Math.min(wait, 8000));
-  const chatId = chatIdFor(phone);
+  const randomGap = gapMin * 1000 + Math.floor(Math.random() * (gapMax - gapMin + 1) * 1000);
+  const wait = randomGap - (Date.now() - last);
+  if (wait > 0 && last) await sleep(Math.min(wait, gapMax * 1000));
+  const chatId = groupJid || chatIdFor(phone);
   const sock = state.sock;
-  if (message?.trim()) await sock.sendMessage(chatId, { text: message.trim() });
-  for (const att of attachments) {
-    await sleep(1000);
-    if (isImageName(att.name || att.url || '')) {
-      await sock.sendMessage(chatId, { image: { url: att.url }, caption: att.name || '' });
-    } else {
-      await sock.sendMessage(chatId, { document: { url: att.url }, fileName: att.name || 'file.pdf', mimetype: 'application/pdf' });
+  try {
+    if (message?.trim()) await sock.sendMessage(chatId, { text: message.trim() });
+    for (const att of attachments) {
+      await sleep(1000);
+      if (isImageName(att.name || att.url || '')) {
+        await sock.sendMessage(chatId, { image: { url: att.url }, caption: att.name || '' });
+      } else {
+        await sock.sendMessage(chatId, { document: { url: att.url }, fileName: att.name || 'file.pdf', mimetype: 'application/pdf' });
+      }
     }
+    recordDelivery(id, groupJid || cleanPhone(phone), message, true);
+  } catch (e) {
+    recordDelivery(id, groupJid || cleanPhone(phone), message, false, e.message);
+    throw e;
   }
   lastSendAt.set(id, Date.now());
-  return { ok: true, to: cleanPhone(phone), chatId };
+  return { ok: true, to: groupJid || cleanPhone(phone), chatId };
 };
+
+export const getGroups = async (tenantId) => {
+  const id = cleanTenantId(tenantId);
+  const state = sessions.get(id);
+  if (!state?.sock || state.status !== 'CONNECTED') throw new Error('Not connected. Scan QR first.');
+  const groups = await state.sock.groupFetchAllParticipating();
+  return Object.values(groups).map(g => ({ jid: g.id, name: g.subject, size: g.participants?.length || 0 }));
+};
+
+export const getSettings = (tenantId) => (db.settings && db.settings[cleanTenantId(tenantId)]) || { gapMin: 3, gapMax: 8 };
+export const setSettings = (tenantId, s) => {
+  if (!db.settings) db.settings = {};
+  const cur = getSettings(tenantId);
+  const next = { gapMin: Math.max(1, Number(s.gapMin) || cur.gapMin), gapMax: Math.max(1, Number(s.gapMax) || cur.gapMax) };
+  if (next.gapMax < next.gapMin) next.gapMax = next.gapMin;
+  db.settings[cleanTenantId(tenantId)] = next;
+  persist('settings');
+  return next;
+};
+
+export function recordDelivery(tenantId, to, text, ok, error) {
+  const id = cleanTenantId(tenantId);
+  if (!db.analytics[id]) db.analytics[id] = { sent: 0, failed: 0, byDay: {}, log: [] };
+  const a = db.analytics[id];
+  const day = new Date().toISOString().slice(0, 10);
+  a.byDay[day] = a.byDay[day] || { sent: 0, failed: 0 };
+  if (ok) { a.sent++; a.byDay[day].sent++; } else { a.failed++; a.byDay[day].failed++; }
+  a.log.unshift({ to, text: String(text || '').slice(0, 200), ok, error: error || '', time: new Date().toISOString() });
+  a.log = a.log.slice(0, 200);
+  persist('analytics');
+}
+
+export const getAnalytics = (tenantId) => {
+  const id = cleanTenantId(tenantId);
+  return db.analytics[id] || { sent: 0, failed: 0, byDay: {}, log: [] };
+};
+
+// Campaign scheduler: send due campaigns (individual numbers AND groups)
+export async function runDueCampaigns() {
+  const now = Date.now();
+  for (const tenantId of Object.keys(db.campaigns || {})) {
+    const list = db.campaigns[tenantId] || [];
+    for (const c of list) {
+      if (c.status !== 'scheduled' || !c.scheduledAt || new Date(c.scheduledAt).getTime() > now) continue;
+      c.status = 'running'; persist('campaigns');
+      let sent = 0, failed = 0;
+      const targets = c.targetType === 'group' ? (c.groupJids || []) : (c.phones || []);
+      for (const t of targets) {
+        try {
+          await sendMessage(tenantId, c.targetType === 'group' ? { groupJid: t, message: c.message, attachments: c.attachments || [] } : { phone: t, message: c.message, attachments: c.attachments || [] });
+          sent++;
+        } catch { failed++; }
+        await sleep(1000);
+      }
+      c.sent = sent; c.failed = failed; c.status = 'done'; c.finishedAt = new Date().toISOString();
+      persist('campaigns');
+    }
+  }
+}
 
 export const disconnectSession = async (tenantId, wipeAuth = false) => {
   const id = cleanTenantId(tenantId);
@@ -211,6 +314,16 @@ export const disconnectSession = async (tenantId, wipeAuth = false) => {
   sessions.delete(id);
   emitToTenant(id, 'whatsapp:disconnected', { tenantId: id });
   return { ok: true };
+};
+
+export const getIncomingMessages = (tenantId) => incomingMessages.get(cleanTenantId(tenantId)) || [];
+
+export const getAutoReply = (tenantId) => autoReply.get(cleanTenantId(tenantId)) || { enabled: false, replyText: '', keyword: '' };
+
+export const setAutoReply = (tenantId, { enabled, replyText, keyword }) => {
+  const rule = { enabled: enabled === true, replyText: String(replyText || '').slice(0, 1000), keyword: String(keyword || '').slice(0, 100) };
+  autoReply.set(cleanTenantId(tenantId), rule);
+  return rule;
 };
 
 // Reconnect on startup — guide: scan .wa_sessions/ for folders with valid creds.json
