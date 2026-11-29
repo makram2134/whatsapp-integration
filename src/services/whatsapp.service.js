@@ -14,6 +14,7 @@ import { HttpsProxyAgent } from 'https-proxy-agent';
 import { emitToTenant } from '../core/socket.js';
 import { cleanTenantId, sessionPath, cleanPhone, chatIdFor, isImageName } from './whatsapp.helpers.js';
 import { db, persist, uid, storeMessage, upsertConversation, pushNotification, logActivity, uploadsDir } from './store.js';
+import * as gemini from './gemini.service.js';
 
 const pinoLogger = pino({ level: 'silent' });
 export const sessions = new Map(); // tenantId -> state object
@@ -21,6 +22,7 @@ const lastSendAt = new Map();
 const incomingMessages = new Map(); // tenantId -> [{from, name, text, time, id}] newest first, max 50 (legacy v4 inbox)
 const autoReply = new Map(); // tenantId -> {enabled, replyText, keyword}
 const presenceMap = new Map(); // tenantId -> Map(chatId -> {presence, lastSeen, updatedAt})
+const aiRepliedIds = new Map(); // tenantId -> Set(messageId) — never AI-reply twice to the same message
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -98,12 +100,15 @@ async function saveMedia(tenantId, m, type) {
 
 function touchConversation(tenantId, chatId, msg, fromMe) {
   const isGroup = chatId.endsWith('@g.us');
-  const phone = isGroup ? '' : chatId.replace('@s.whatsapp.net', '');
+  const isLid = chatId.endsWith('@lid');
+  // A LID (e.g. 74664483274807@lid) is NOT a phone number — never treat its digits as one.
+  const phone = (!isGroup && !isLid) ? chatId.replace('@s.whatsapp.net', '') : '';
   const conv = upsertConversation(tenantId, chatId, {
     lastMessage: msg.text || `[${msg.type}]`,
     lastTime: msg.time,
     name: msg.name || undefined,
     phone: phone || undefined,
+    altJid: msg.altJid || undefined,
   });
   if (!fromMe) {
     conv.unread = (conv.unread || 0) + 1;
@@ -116,12 +121,20 @@ export function recordIncoming(tenantId, m) {
   const id = cleanTenantId(tenantId);
   const { type, text, media, quotedId } = extractMessage(m);
   const chatId = m.key?.remoteJid || '';
+  // Baileys gives remoteJidAlt when WhatsApp hides the real number behind a LID.
+  // Keep it — it is the only way to reply to a LID-only chat.
+  const altJid = m.key?.remoteJidAlt || m.key?.participantAlt || null;
+  if (chatId.endsWith('@lid') && altJid && altJid.endsWith('@s.whatsapp.net')) {
+    if (!db.lidMap[id]) db.lidMap[id] = {};
+    if (db.lidMap[id][chatId] !== altJid) { db.lidMap[id][chatId] = altJid; persist('lidMap'); }
+  }
   const sender = m.key?.participant || chatId;
   const entry = {
-    id: m.key?.id || uid(), chatId, from: sender.replace('@s.whatsapp.net', '').replace('@g.us', ''),
+    id: m.key?.id || uid(), chatId, from: sender.replace('@s.whatsapp.net', '').replace('@g.us', '').replace('@lid', ''),
     fromMe: !!m.key?.fromMe, name: m.pushName || '', text, type, media,
     time: m.messageTimestamp ? new Date(Number(m.messageTimestamp) * 1000).toISOString() : new Date().toISOString(),
     status: m.key?.fromMe ? 'sent' : 'received', quotedId: quotedId || null, reaction: null,
+    altJid: altJid || null,
   };
   const isNew = storeMessage(id, entry);
   if (isNew) touchConversation(id, chatId, entry, !!m.key?.fromMe);
@@ -316,7 +329,47 @@ export const initializeSession = async (tenantId, forceNew = false) => {
   return getStatus(id);
 };
 
-// ---- v5: automation engine (welcome / away / chatbot) ----
+// ---- Gemini AI reply (v5.2) ----
+// Order: keyword rules first, then AI — AI only replies when no rule matched.
+// Guards: one AI reply per incoming message, never to own messages, never to
+// groups unless replyToGroups is on, text messages only. On Gemini failure:
+// no fake fallback reply — the message stays for the human, failure is logged.
+async function runAiReply(tenantId, sock, m, entry) {
+  const id = cleanTenantId(tenantId);
+  const ai = db.aiSettings[id];
+  if (!ai?.enabled || !ai.model) return false;
+  if (entry.type !== 'text' || !entry.text) return false;
+  const chatId = m.key.remoteJid;
+  if (chatId.endsWith('@g.us') && !ai.replyToGroups) return false;
+  if (!aiRepliedIds.has(id)) aiRepliedIds.set(id, new Set());
+  if (aiRepliedIds.get(id).has(entry.id)) return false;
+  aiRepliedIds.get(id).add(entry.id);
+  try {
+    const history = (db.messages[id] || [])
+      .filter(x => x.chatId === chatId && x.id !== entry.id)
+      .slice(-10)
+      .map(x => ({ fromMe: !!x.fromMe, text: x.text || '' }));
+    const reply = await gemini.generateReply(ai.model, ai.instructions || '', history, entry.text);
+    const res = await sendToChat(sock, id, chatId, reply);
+    const out = {
+      id: res?.key?.id || uid(), chatId, from: 'me', fromMe: true, name: '',
+      text: reply, type: 'text', media: null,
+      time: new Date().toISOString(), status: 'sent', quotedId: null, reaction: null, ai: true,
+    };
+    storeMessage(id, out);
+    touchConversation(id, chatId, out, true);
+    emitToTenant(id, 'whatsapp:message', out);
+    logActivity(id, 'gemini-ai', 'ai_reply', `To ${chatId}: ${reply.slice(0, 80)}`);
+    return true;
+  } catch (e) {
+    pushNotification(id, 'ai', 'AI reply failed', e.message || 'Gemini error — message left for you to reply manually.');
+    emitToTenant(id, 'whatsapp:notification', { type: 'ai', title: 'AI reply failed', body: e.message || 'Gemini error' });
+    logActivity(id, 'gemini-ai', 'ai_failed', e.message || 'Gemini error');
+    return false;
+  }
+}
+
+// ---- v5: automation engine (welcome / away / chatbot / Gemini AI) ----
 async function runAutomation(tenantId, sock, m, entry) {
   const id = cleanTenantId(tenantId);
   const auto = db.automation[id] || {};
@@ -336,7 +389,8 @@ async function runAutomation(tenantId, sock, m, entry) {
         if (!kw || (entry.text || '').toLowerCase().includes(kw)) botReply = rule.replyText;
       }
     }
-    if (botReply) { await sleep(2000); await sock.sendMessage(m.key.remoteJid, { text: botReply }); }
+    if (botReply) { await sleep(2000); await sendToChat(sock, id, m.key.remoteJid, botReply); return; }
+    await runAiReply(id, sock, m, entry);
     return;
   }
   const chatId = m.key.remoteJid;
@@ -345,7 +399,7 @@ async function runAutomation(tenantId, sock, m, entry) {
   const seenBefore = (db.messages[id] || []).some(x => x.chatId === chatId && x.id !== entry.id);
   if (auto.welcome?.enabled && auto.welcome.text && !seenBefore) {
     await sleep(1500);
-    await sock.sendMessage(chatId, { text: auto.welcome.text });
+    await sendToChat(sock, id, chatId, auto.welcome.text);
     return;
   }
   // Away: outside business hours
@@ -356,7 +410,7 @@ async function runAutomation(tenantId, sock, m, entry) {
     const day = now.getDay();
     const days = auto.away.days || [1, 2, 3, 4, 5];
     const outside = hour < start || hour >= end || !days.includes(day);
-    if (outside) { await sleep(1500); await sock.sendMessage(chatId, { text: auto.away.text }); return; }
+    if (outside) { await sleep(1500); await sendToChat(sock, id, chatId, auto.away.text); return; }
   }
   // Keyword rules, then default
   const bot = db.chatbot[id];
@@ -366,7 +420,9 @@ async function runAutomation(tenantId, sock, m, entry) {
     const hit = (bot.rules || []).find(r => r.keyword && kw.includes(r.keyword.toLowerCase()));
     botReply = hit ? hit.reply : (bot.defaultReply || null);
   }
-  if (botReply) { await sleep(2000); await sock.sendMessage(chatId, { text: botReply }); }
+  if (botReply) { await sleep(2000); await sendToChat(sock, id, chatId, botReply); return; }
+  // Gemini AI last — only when no rule matched
+  await runAiReply(id, sock, m, entry);
 }
 
 export const requestPairingCode = async (tenantId, rawPhone) => {
@@ -413,12 +469,64 @@ function attachmentPayload(att) {
   const src = resolveAttachmentSource(att);
   if (/\.(png|jpe?g|webp|gif)$/.test(lower) || att.type === 'image') return { image: src, caption: att.caption || '' };
   if (/\.(mp4|mov|webm|mkv)$/.test(lower) || att.type === 'video') return { video: src, caption: att.caption || '' };
-  if (/\.(mp3|ogg|wav|m4a|opus)$/.test(lower) || att.type === 'audio') return { audio: src, mimetype: 'audio/mpeg', ptt: !!att.voice };
+  if (/\.(mp3|ogg|opus|wav|m4a|mp4|webm)$/.test(lower) || att.type === 'audio') {
+    // Voice notes: WhatsApp wants Opus audio (ogg/webm). ptt:true marks it as a voice message.
+    const AUDIO_MIME = { '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav', '.m4a': 'audio/mp4', '.mp4': 'audio/mp4', '.webm': 'audio/webm' };
+    const ext = lower.match(/\.[a-z0-9]+$/)?.[0] || '';
+    return { audio: src, mimetype: AUDIO_MIME[ext] || 'audio/ogg', ptt: !!att.voice };
+  }
   const ext = lower.match(/\.[a-z0-9]+$/)?.[0] || '';
   return { document: src, fileName: name, mimetype: DOC_MIME[ext] || 'application/octet-stream' };
 }
 
-export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid, quotedId }) => {
+// ---- LID resolution (the send bug, 2026-11-29) ----
+// WhatsApp now hides many contacts' real numbers behind a LID (Linked Identity),
+// e.g. chatId "74664483274807@lid". Baileys 7.0.0-rc14 does NOT support sending
+// to a LID directly (its own code says "TODO: Add support for LIDs"), and the old
+// code turned the LID digits into "74664483274807@s.whatsapp.net" — a wrong,
+// nonexistent phone JID — so the message never arrived and never appeared in chat.
+// Resolution order: (1) Baileys signal-repo LID->PN mapping (live USYNC/cache),
+// (2) the persistent lidMap learned from incoming messages' remoteJidAlt,
+// (3) the altJid stored on any message of this chat.
+// If nothing resolves, throw an honest error — never send to a guessed JID.
+export async function resolveSendJid(sock, tenantId, chatId) {
+  const id = cleanTenantId(tenantId);
+  if (!chatId) throw new Error('No chat selected.');
+  if (chatId.endsWith('@g.us') || chatId.endsWith('@s.whatsapp.net')) return chatId;
+  if (!chatId.endsWith('@lid')) return chatIdFor(chatId);
+  // 1) Baileys LID mapping (may do a live USYNC lookup)
+  try {
+    const pn = await sock?.signalRepository?.lidMapping?.getPNForLID?.(chatId);
+    if (pn && pn.endsWith('@s.whatsapp.net')) {
+      if (!db.lidMap[id]) db.lidMap[id] = {};
+      if (db.lidMap[id][chatId] !== pn) { db.lidMap[id][chatId] = pn; persist('lidMap'); }
+      return pn;
+    }
+  } catch {}
+  // 2) persistent lidMap
+  const mapped = db.lidMap[id]?.[chatId];
+  if (mapped) return mapped;
+  // 3) altJid stored on any message of this chat
+  const msgs = db.messages[id] || [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    if (msgs[i].chatId === chatId && msgs[i].altJid && msgs[i].altJid.endsWith('@s.whatsapp.net')) {
+      if (!db.lidMap[id]) db.lidMap[id] = {};
+      db.lidMap[id][chatId] = msgs[i].altJid; persist('lidMap');
+      return msgs[i].altJid;
+    }
+  }
+  const conv = (db.conversations[id] || []).find(c => c.chatId === chatId);
+  if (conv?.altJid && conv.altJid.endsWith('@s.whatsapp.net')) return conv.altJid;
+  throw new Error('Cannot send to this chat: WhatsApp hides this contact\'s phone number (LID-only chat) and no phone number is known yet. Ask the contact to message you first, or send via wa.me if you know their number.');
+}
+
+// Send a plain text message to a chat, resolving LIDs first. Returns the sent key.
+async function sendToChat(sock, tenantId, chatId, text) {
+  const sendJid = await resolveSendJid(sock, tenantId, chatId);
+  return sock.sendMessage(sendJid, { text });
+}
+
+export const sendMessage = async (tenantId, { phone, message, attachments = [], groupJid, quotedId, chatId: chatIdParam }) => {
   const id = cleanTenantId(tenantId);
   const state = sessions.get(id);
   if (!state?.sock || state.status !== 'CONNECTED') throw new Error('Not connected. Scan QR first.');
@@ -429,40 +537,50 @@ export const sendMessage = async (tenantId, { phone, message, attachments = [], 
   const randomGap = gapMin * 1000 + Math.floor(Math.random() * (gapMax - gapMin + 1) * 1000);
   const wait = randomGap - (Date.now() - last);
   if (wait > 0 && last) await sleep(Math.min(wait, gapMax * 1000));
-  const chatId = groupJid || chatIdFor(phone);
+  // displayChatId = the chat the user sees (may be an @lid); sendJid = the real JID Baileys can send to.
+  const displayChatId = groupJid || chatIdParam || (phone ? (phone.includes('@') ? phone : chatIdFor(phone)) : null);
+  if (!displayChatId) throw new Error('No recipient. Select a chat or enter a phone number.');
   const sock = state.sock;
-  const quoted = quotedId ? { quoted: { key: { remoteJid: chatId, id: quotedId, fromMe: false }, message: { conversation: '' } } } : {};
+  let sendJid;
+  try {
+    sendJid = await resolveSendJid(sock, id, displayChatId);
+  } catch (e) {
+    recordDelivery(id, displayChatId, message, false, e.message);
+    throw e;
+  }
+  const quoted = quotedId ? { quoted: { key: { remoteJid: displayChatId, id: quotedId, fromMe: false }, message: { conversation: '' } } } : {};
   let sentKey = null;
   try {
     let res = null;
-    if (message?.trim()) res = await sock.sendMessage(chatId, { text: message.trim(), ...quoted });
+    if (message?.trim()) res = await sock.sendMessage(sendJid, { text: message.trim(), ...quoted });
     for (const att of attachments) {
       await sleep(1000);
       const payload = attachmentPayload(att);
       if (!payload) continue;
-      res = await sock.sendMessage(chatId, payload);
+      res = await sock.sendMessage(sendJid, payload);
     }
     sentKey = res?.key?.id || null;
-    recordDelivery(id, groupJid || cleanPhone(phone), message, true);
+    recordDelivery(id, displayChatId, message, true);
   } catch (e) {
-    recordDelivery(id, groupJid || cleanPhone(phone), message, false, e.message);
+    recordDelivery(id, displayChatId, message, false, e.message);
     throw e;
   }
   lastSendAt.set(id, Date.now());
-  // store outgoing message persistently
+  // store outgoing message persistently — under the DISPLAY chatId so it appears in the right chat
   const att0 = attachments[0];
-  const type = att0 ? (/\.(png|jpe?g|webp)$/i.test(att0.name || '') ? 'image' : /\.(mp4|mov)$/i.test(att0.name || '') ? 'video' : /\.(mp3|ogg|wav)$/i.test(att0.name || '') ? 'audio' : 'document') : 'text';
+  const type = att0 ? (/\.(png|jpe?g|webp|gif)$/i.test(att0.name || '') ? 'image' : /\.(mp4|mov|webm)$/i.test(att0.name || '') && !att0.voice ? 'video' : /\.(mp3|ogg|wav|m4a|opus|webm)$/i.test(att0.name || '') ? 'audio' : 'document') : 'text';
   const entry = {
-    id: sentKey || uid(), chatId, from: state.phoneNumber || 'me', fromMe: true,
+    id: sentKey || uid(), chatId: displayChatId, from: state.phoneNumber || 'me', fromMe: true,
     name: state.pushName || '', text: message || '', type,
-    media: att0 ? { url: att0.url, name: att0.name } : null,
+    media: att0 ? { url: att0.url, name: att0.name, voice: !!att0.voice } : null,
     time: new Date().toISOString(), status: 'sent', quotedId: quotedId || null, reaction: null,
+    ai: false,
   };
   storeMessage(id, entry);
-  touchConversation(id, chatId, entry, true);
+  touchConversation(id, displayChatId, entry, true);
   emitToTenant(id, 'whatsapp:message', entry);
-  logActivity(id, 'you', 'send_message', `To ${chatId}: ${(message || '').slice(0, 80)}`);
-  return { ok: true, to: groupJid || cleanPhone(phone), chatId, messageId: sentKey };
+  logActivity(id, 'you', 'send_message', `To ${displayChatId}: ${(message || '').slice(0, 80)}`);
+  return { ok: true, to: displayChatId, chatId: displayChatId, resolvedJid: sendJid, messageId: sentKey };
 };
 
 export const reactToMessage = async (tenantId, chatId, messageId, emoji) => {
