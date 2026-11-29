@@ -444,7 +444,16 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <div class="card" id="aiCard"><h3>✨ AI Chatbot (Gemini)</h3>
 <p class="muted">Gemini aapki instructions follow karke customers ko khud reply dega. Pehle keyword rules check hote hain — agar koi rule match na kare to AI reply karta hai.</p>
 <p><b>API key status:</b> <span id="aiKeyStatus">Checking...</span></p>
-<p class="muted">Key server par environment variable <b>GEMINI_API_KEY</b> se aati hai — yahan key kabhi type ya save nahi hoti. Render Dashboard → Environment mein set karein.</p>
+<div id="aiKeyForm">
+<div class="row"><input type="password" id="aiKeyInput" placeholder="Paste your Gemini API key here" autocomplete="off"><button class="secondary" onclick="saveAiKey()" id="aiKeySaveBtn">Save key</button></div>
+<p class="muted" id="aiKeyResult"></p>
+<p class="muted">Key sirf is server par save hoti hai — kabhi dikhayi nahi jati, kabhi share nahi hoti. ⚠️ Note: Free plan par saved key server restart ya redeploy par wipe ho jati hai — phir yahan dobara paste karni hogi, ya GEMINI_API_KEY permanently Render Dashboard → Environment mein set karein.</p>
+</div>
+<div id="aiKeySaved" class="hidden">
+<p>✅ <b>API key saved</b> <span id="aiKeySource" class="muted"></span></p>
+<button class="secondary" onclick="showAiKeyForm()">Change key</button>
+<button class="secondary" onclick="removeAiKey()">Remove key</button>
+</div>
 <label><input type="checkbox" id="aiEnabled" style="width:auto"> AI Chatbot ON karein</label>
 <h3>Model — green dot = working, red = not working</h3>
 <p class="muted">Models Google se auto-fetch hote hain aur har ek ko test karke green/red dot lagta hai. Apni marzi se koi bhi model select karein.</p>
@@ -1027,7 +1036,19 @@ async function loadAi(){
   document.getElementById('aiInstructions').value=d.instructions||'';
   document.getElementById('aiGroups').checked=!!d.replyToGroups;
   aiSelectedModel=d.model||'';
-  document.getElementById('aiKeyStatus').innerHTML=d.configured?'✅ <b>Configured</b> — key server par set hai.':'❌ <b>Not configured</b> — Render Dashboard → Environment mein GEMINI_API_KEY add karein, phir redeploy karein.';
+  const src=d.source||null;
+  document.getElementById('aiKeyStatus').innerHTML=d.configured?'✅ <b>Configured</b> — key server par set hai.':'❌ <b>Not configured</b> — neeche apni Gemini API key paste karein.';
+  const form=document.getElementById('aiKeyForm'), saved=document.getElementById('aiKeySaved');
+  if(d.configured){
+    form.classList.add('hidden'); saved.classList.remove('hidden');
+    document.getElementById('aiKeySource').textContent=src==='env'?'(via Render Environment — change it there)':'(saved from this dashboard)';
+    // Env key wins over a dashboard key, so Change/Remove only apply to dashboard keys.
+    const ch=saved.querySelector('button[onclick="showAiKeyForm()"]'), rm=saved.querySelector('button[onclick="removeAiKey()"]');
+    if(ch) ch.classList.toggle('hidden', src==='env');
+    if(rm) rm.classList.toggle('hidden', src==='env');
+  } else {
+    form.classList.remove('hidden'); saved.classList.add('hidden');
+  }
   const mEl=document.getElementById('aiModels');
   if(!d.configured){ mEl.innerHTML='<p class="muted">Key set hone ke baad yahan models aayenge.</p>'; return; }
   mEl.innerHTML='<p class="muted"><span class="spinner"></span> Models Google se fetch ho rahe hain, har ek ko test kiya ja raha hai...</p>';
@@ -1043,6 +1064,37 @@ async function loadAi(){
   }).join('');
 }
 function selectAiModel(m){ aiSelectedModel=m; showToast('Model selected: '+m+' — Save AI settings dabayein', 'ok'); loadAi(); }
+// ---- Gemini API key (paste in the dashboard) ----
+async function saveAiKey(){
+  const inp=document.getElementById('aiKeyInput');
+  const k=inp.value.trim();
+  const resEl=document.getElementById('aiKeyResult');
+  const btn=document.getElementById('aiKeySaveBtn');
+  if(!k){ resEl.textContent='Pehle key paste karein.'; return; }
+  btn.disabled=true; btn.textContent='Saving...'; resEl.innerHTML='<span class="spinner"></span> Google se key check ho rahi hai...';
+  const r=await plat('/ai/key',{key:k});
+  btn.disabled=false; btn.textContent='Save key';
+  if(r.status){
+    inp.value='';
+    resEl.textContent='✅ Key saved — models load ho rahe hain...';
+    showToast('Gemini API key saved ✓', 'ok');
+    loadAi();
+  } else {
+    resEl.textContent='❌ '+r.error;
+    showToast('Key save nahi hui: '+r.error, 'err');
+  }
+}
+function showAiKeyForm(){
+  document.getElementById('aiKeySaved').classList.add('hidden');
+  document.getElementById('aiKeyForm').classList.remove('hidden');
+  document.getElementById('aiKeyInput').focus();
+}
+async function removeAiKey(){
+  if(!confirm('Saved API key remove karni hai? Bot phir reply nahi dega jab tak dobara key na lagayein.')) return;
+  const r=await plat('/ai/key',null,'DELETE');
+  if(r.status){ showToast('API key removed', 'ok'); loadAi(); }
+  else showToast('Error: '+r.error, 'err');
+}
 async function saveAiSettings(){
   const r=await plat('/ai/settings',{enabled:document.getElementById('aiEnabled').checked,model:aiSelectedModel,instructions:document.getElementById('aiInstructions').value,replyToGroups:document.getElementById('aiGroups').checked});
   document.getElementById('aiResult').textContent=r.status?'Saved ✓ — bot '+(r.data.enabled?'ON':'OFF')+' • Model: '+(r.data.model||'none'):('Error: '+r.error);
