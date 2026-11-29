@@ -8,8 +8,17 @@ router.post('/upload', (req, res) => p.uploadMiddleware(req, res, (err) => {
   p.uploadFile(req, res);
 }));
 router.get('/groups-schedule', p.getGroupsSchedule);
+// AI Chatbot (Gemini)
+router.get('/ai/models', p.getAiModels);
+router.get('/ai/settings', p.getAiSettings);
+router.post('/ai/settings', p.setAiSettings);
+router.post('/ai/test', p.testAi);
 // Conversations / Live Chat
 router.get('/conversations', p.getConversations);
+router.post('/conversations/:chatId/status', p.setConversationStatus);
+// Files & Media
+router.get('/uploads', p.listUploads);
+router.delete('/uploads/:file', p.deleteUpload);
 router.get('/conversations/:chatId/messages', p.getConversationMessages);
 router.post('/conversations/:chatId/read', p.markRead);
 router.post('/conversations/:chatId/unread', p.markUnread);
