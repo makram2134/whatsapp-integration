@@ -309,6 +309,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <input id="pairPhone" placeholder="Phone, e.g. 03176182553">
 <button class="secondary" onclick="doPair()">Get pairing code</button>
 <p class="muted">Code WhatsApp &gt; Linked Devices &gt; Link with phone number mein daalein.</p>
+<p class="muted" style="color:#b45309"><b>⚠️ Zaroori:</b> ye code sirf <b>~60 second</b> ke liye valid hota hai — code aate hi foran phone mein enter karein. Agar "Couldn't link device" aaye to purana code expire ho chuka hai — <b>Get pairing code</b> dobara dabayein aur naya code foran enter karein. QR scan zyada reliable hai.</p>
 </div>
 </section>
 
@@ -864,7 +865,7 @@ function setStatus(d){
   if(d.status==='DISCONNECTED'){ line.textContent='Connect button dabayein.'; document.getElementById('qr').innerHTML=''; }
   if(d.status==='INITIALIZING'){ line.innerHTML='<span class="spinner"></span> Starting up, WhatsApp se connect ho raha hai...'; }
   if(d.status==='QR_READY'){ line.textContent='QR ready hai — scan karein.'; }
-  if(d.status==='CODE_READY'){ line.textContent='Pairing code ready hai — neeche code dekhein.'; }
+  if(d.status==='CODE_READY'){ line.textContent='Pairing code ready hai — neeche code dekhein. Code ~60 second mein expire ho jata hai, foran enter karein!'; }
   if(d.status==='AUTHENTICATING'){ line.textContent='Linking... setup complete ho raha hai.'; }
   if(d.status==='CONNECTED'){ line.textContent='✅ Green tick — ready to send messages.'; document.getElementById('qr').innerHTML=''; }
   if(d.status==='FAILED'){ line.textContent='❌ Kuch ghalat ho gaya.'; err.classList.remove('hidden'); err.textContent=d.error||'Startup timed out. Retry dabayein.'; retry.classList.remove('hidden'); }
@@ -876,7 +877,7 @@ async function plat(p, body, method){ const r=await fetch('/api/platform'+p+'?te
 async function refresh(){ const r=await api('/status'); if(r.data) setStatus(r.data); if(r.data?.qrCode) document.getElementById('qr').innerHTML='<img src="'+r.data.qrCode+'">'; if(r.data?.pairingCode) document.getElementById('codeLine').textContent=r.data.pairingCode; }
 async function doConnect(f){ await api('/connect', f?{force:true}:{}); refresh(); }
 async function doDisconnect(){ await api('/disconnect',{wipeAuth:false}); refresh(); }
-async function doPair(){ const ph=document.getElementById('pairPhone').value; const r=await api('/pair-code',{phoneNumber:ph}); document.getElementById('codeLine').textContent=r.data?.pairingCode||r.error||''; }
+async function doPair(){ const ph=document.getElementById('pairPhone').value; const r=await api('/pair-code',{phoneNumber:ph}); document.getElementById('codeLine').textContent=r.data?.pairingCode||r.error||''; if(r.data?.pairingCode) showToast('Code mil gaya — 60 second ke andar phone mein enter karein, warna expire ho jayega!'); }
 function cleanPhone(v){ let d=(v||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); if(d.length===11&&d.startsWith('0')) d='92'+d.slice(1); else if(d.length===10&&d.startsWith('3')) d='92'+d; return d; }
 async function loadAccounts(){ const r=await api('/sessions'); const list=r.data||[]; const d=document.getElementById('accountsList'); if(!list.length){ d.innerHTML='<p class="muted">No accounts yet — Connect se pehla account link karein.</p>'; return; } d.innerHTML=list.map(a=>'<div class="hist"><b>'+a.tenantId+'</b> — '+a.status+' '+(a.phoneNumber||'')+'</div>').join(''); }
 // ---- Dashboard (reference layout: stat cards, activity chart, donut, lists) ----

@@ -1,6 +1,6 @@
 import * as svc from '../services/whatsapp.service.js';
 
-const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.body?.tenantId || 'main';
+const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.query.tenantId || req.body?.tenantId || 'main';
 
 export const getStatus = (req, res) => res.json({ status: true, data: svc.getStatus(tenantOf(req)) });
 
