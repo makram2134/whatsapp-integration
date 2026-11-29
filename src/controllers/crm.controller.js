@@ -20,6 +20,18 @@ export const deleteContact = (req, res) => {
   db.contacts[t] = db.contacts[t].filter(c => c.id !== req.params.id); persist('contacts');
   res.json({ status: true });
 };
+// v5.5: update a contact's name/tags/notes (used by the inbox CRM panel: Tags + Notes edit).
+export const updateContact = (req, res) => {
+  const t = tenantOf(req);
+  const c = (db.contacts[t] || []).find(x => x.id === req.params.id);
+  if (!c) return res.status(404).json({ status: false, error: 'Contact not found.' });
+  if (req.body?.name !== undefined) c.name = String(req.body.name).slice(0, 100);
+  if (req.body?.tags !== undefined) c.tags = String(req.body.tags).slice(0, 200);
+  if (req.body?.notes !== undefined) c.notes = String(req.body.notes).slice(0, 500);
+  if (req.body?.phone !== undefined) { const p = cleanPhone(req.body.phone); if (p) c.phone = p; }
+  persist('contacts');
+  res.json({ status: true, data: c });
+};
 export const importContacts = (req, res) => {
   const t = tenantOf(req);
   const rows = Array.isArray(req.body?.contacts) ? req.body.contacts : [];
@@ -64,6 +76,68 @@ export const deleteCampaign = (req, res) => {
   res.json({ status: true });
 };
 
+// ---- v5.5 One-Click Auto Sender ----
+// One post -> many groups/numbers, each target at its own random sendAt (anti-ban).
+// Body: {name, message, attachments?, targets:{type:'groups'|'phones', ids:[]} | {type:'all-groups'},
+//        sendMode:'now-random'|'scheduled', scheduledAt, gapMin, gapMax, gapUnit:'seconds'|'minutes', windowMinutes}
+// Flat groupJids/phones arrays are also accepted and merged in (mixed groups + phones).
+export const createAutoSend = (req, res) => {
+  const t = tenantOf(req);
+  const b = req.body || {};
+  const message = String(b.message || '').slice(0, 4000);
+  const attachments = Array.isArray(b.attachments) ? b.attachments : (b.attachmentUrl ? [{ url: b.attachmentUrl, name: b.attachmentName || 'file' }] : []);
+  if (!message && !attachments.length) return res.status(400).json({ status: false, error: 'Write a message or attach a file first.' });
+  // targets
+  let rawGroups = [], rawPhones = [];
+  const tg = b.targets || {};
+  if (tg.type === 'all-groups' || b.allGroups === true) {
+    const cached = db.groupsCache[t] || [];
+    if (!cached.length) return res.status(400).json({ status: false, error: 'No groups loaded yet — click "Load my groups" first, then try again.' });
+    rawGroups = cached.map(g => g.jid);
+  } else if (tg.type === 'groups') rawGroups = Array.isArray(tg.ids) ? tg.ids : [];
+  else if (tg.type === 'phones') rawPhones = Array.isArray(tg.ids) ? tg.ids : [];
+  if (Array.isArray(b.groupJids)) rawGroups = [...rawGroups, ...b.groupJids];
+  if (Array.isArray(b.phones)) rawPhones = [...rawPhones, ...b.phones];
+  rawGroups = [...new Set(rawGroups.filter(Boolean))];
+  rawPhones = [...new Set(rawPhones.map(p => cleanPhone(p)).filter(Boolean))];
+  if (!rawGroups.length && !rawPhones.length) return res.status(400).json({ status: false, error: 'Select at least one group or number.' });
+  const sendMode = b.sendMode === 'scheduled' ? 'scheduled' : 'now-random';
+  const gapUnit = b.gapUnit === 'seconds' ? 'seconds' : 'minutes';
+  let gapMin = Number(b.gapMin); if (!Number.isFinite(gapMin) || gapMin < 0) gapMin = 1;
+  let gapMax = Number(b.gapMax); if (!Number.isFinite(gapMax) || gapMax < gapMin) gapMax = gapMin;
+  const windowMinutes = Math.max(1, Math.min(1440, Number(b.windowMinutes) || 10));
+  let scheduledAt = b.scheduledAt || null;
+  if (sendMode === 'scheduled' && (!scheduledAt || new Date(scheduledAt).getTime() <= Date.now())) {
+    return res.status(400).json({ status: false, error: 'Pick a future date and time for scheduling.' });
+  }
+  const gname = (jid) => (db.groupsCache[t] || []).find(g => g.jid === jid)?.name || null;
+  const baseTargets = [
+    ...rawGroups.map(j => ({ target: j, kind: 'group', name: gname(j) })),
+    ...rawPhones.map(p => ({ target: p, kind: 'phone', name: null })),
+  ];
+  const targets = svc.staggerTargets(baseTargets, { sendMode, scheduledAt, gapMin, gapMax, gapUnit, windowMinutes });
+  const c = {
+    id: uid(), name: String(b.name || 'Auto Send').slice(0, 100), message, attachments,
+    targetType: rawGroups.length && rawPhones.length ? 'mixed' : rawGroups.length ? 'group' : 'individual',
+    phones: rawPhones, groupJids: rawGroups,
+    scheduledAt: targets[0]?.sendAt || new Date().toISOString(),
+    status: 'scheduled', createdAt: new Date().toISOString(), sent: 0, failed: 0, results: [],
+    autoSend: true, sendMode, gapMin, gapMax, gapUnit, windowMinutes, targets,
+  };
+  list(db.campaigns, t).push(c); persist('campaigns');
+  res.json({ status: true, data: c });
+};
+
+// Per-target progress for the Auto Sender live view (group names resolved from cache).
+export const getCampaignProgress = (req, res) => {
+  const t = tenantOf(req);
+  const c = (db.campaigns[t] || []).find(x => x.id === req.params.id);
+  if (!c) return res.status(404).json({ status: false, error: 'Campaign not found.' });
+  const gname = (jid) => (db.groupsCache[t] || []).find(g => g.jid === jid)?.name || null;
+  const targets = (c.targets || []).map(x => ({ ...x, name: x.kind === 'group' ? (x.name || gname(x.target)) : x.name }));
+  res.json({ status: true, data: { ...c, targets } });
+};
+
 // v5: edit / pause / resume / duplicate / retry a campaign
 export const updateCampaign = (req, res) => {
   const t = tenantOf(req);
@@ -85,6 +159,11 @@ export const duplicateCampaign = (req, res) => {
   const c = (db.campaigns[t] || []).find(x => x.id === req.params.id);
   if (!c) return res.status(404).json({ status: false, error: 'Campaign not found.' });
   const copy = { ...c, id: uid(), name: c.name + ' (copy)', status: 'scheduled', sent: 0, failed: 0, results: [], createdAt: new Date().toISOString(), finishedAt: null };
+  // v5.5: per-target campaigns get fresh send times (all pending again, re-staggered from now)
+  if (Array.isArray(c.targets) && c.targets.length) {
+    copy.targets = svc.staggerTargets(c.targets.map(x => ({ target: x.target, kind: x.kind, name: x.name })), { sendMode: copy.sendMode || 'now-random', scheduledAt: new Date(Date.now() + 60000).toISOString(), gapMin: copy.gapMin ?? 1, gapMax: copy.gapMax ?? 2, gapUnit: copy.gapUnit || 'minutes', windowMinutes: copy.windowMinutes ?? 10 });
+    copy.scheduledAt = copy.targets[0]?.sendAt || new Date().toISOString();
+  }
   list(db.campaigns, t).push(copy); persist('campaigns');
   res.json({ status: true, data: copy });
 };
@@ -93,7 +172,17 @@ export const retryCampaign = (req, res) => {
   const c = (db.campaigns[t] || []).find(x => x.id === req.params.id);
   if (!c) return res.status(404).json({ status: false, error: 'Campaign not found.' });
   if (!(c.results || []).some(r => !r.ok)) return res.status(400).json({ status: false, error: 'No failed targets to retry.' });
-  c.status = 'scheduled'; c.scheduledAt = new Date().toISOString(); persist('campaigns');
+  // v5.5: failed targets get fresh random send times; already-sent targets stay sent.
+  if (Array.isArray(c.targets) && c.targets.length) {
+    const pending = c.targets.filter(x => x.status !== 'sent').map(x => ({ target: x.target, kind: x.kind, name: x.name }));
+    const fresh = svc.staggerTargets(pending, { sendMode: c.sendMode || 'now-random', scheduledAt: new Date(Date.now() + 60000).toISOString(), gapMin: c.gapMin ?? 1, gapMax: c.gapMax ?? 2, gapUnit: c.gapUnit || 'minutes', windowMinutes: c.windowMinutes ?? 10 });
+    const freshMap = new Map(fresh.map(f => [f.target, f]));
+    c.targets = c.targets.map(x => x.status === 'sent' ? x : { ...x, ...freshMap.get(x.target) });
+    c.scheduledAt = (c.targets.find(x => x.status === 'pending') || {}).sendAt || new Date().toISOString();
+  } else {
+    c.scheduledAt = new Date().toISOString();
+  }
+  c.status = 'scheduled'; persist('campaigns');
   res.json({ status: true, data: c });
 };
 
