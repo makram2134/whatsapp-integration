@@ -64,10 +64,14 @@ const list = (map, t) => tenantList(map, t);
 import * as gemini from '../services/gemini.service.js';
 
 // ---------- Gemini AI Chatbot ----------
-const PREFERRED_MODELS = ['gemini-3.1-pro-preview', 'gemini-3.5-flash-lite', 'gemini-3.8-flash-tts', 'gemini-3.8-flash', 'gemini-4-argon', 'gemini-nano-banana-2.1', 'gemini-3-flash-preview'];
 
-// Auto-fetch models from Google + probe each preferred model for real.
-// Green dot ONLY when the probe actually succeeded. No key -> configured:false.
+// Auto-fetch models from Google and return them FAST.
+// The old version probed every model inside this request (up to 17 probes,
+// 2 attempts x 25s each, sequential) — it took minutes and the dashboard
+// spinner never stopped. Now: one quick list call, cached probe results
+// attached, uncached preferred models probed eagerly in parallel but only
+// within a ~4s budget (the rest keep probing in the background and land in
+// the cache). working:null = not tested yet (grey dot), never faked.
 // source: 'env' (Render env var) or 'dashboard' (key pasted in the AI card).
 export const getAiModels = async (req, res) => {
   if (!gemini.geminiConfigured()) {
@@ -75,22 +79,37 @@ export const getAiModels = async (req, res) => {
   }
   try {
     const fetched = await gemini.listModels();
-    const all = [...new Set([...PREFERRED_MODELS, ...fetched])];
-    // Probe preferred models + up to 10 more from the fetched list (4 at a time).
-    const toProbe = [...new Set([...PREFERRED_MODELS, ...fetched.filter(m => m.includes('gemini')).slice(0, 10)])];
-    const probed = {};
-    for (let i = 0; i < toProbe.length; i += 3) {
-      const chunk = await Promise.all(toProbe.slice(i, i + 3).map(m => gemini.probeModel(m)));
-      for (const p of chunk) probed[p.model] = p;
-    }
+    const all = [...new Set([...gemini.PREFERRED_MODELS, ...fetched])];
+    // Eager probe of uncached preferred models, bounded to ~4s.
+    await gemini.probePreferredEager(gemini.PREFERRED_MODELS, 4000);
     const models = all.map(m => {
-      const p = probed[m];
-      return { model: m, working: p ? p.working : null, error: p && !p.working ? (p.error || 'probe failed') : undefined, preferred: PREFERRED_MODELS.includes(m) };
+      const c = gemini.getCachedProbe(m);
+      return { model: m, working: c ? c.working : null, error: c && !c.working ? (c.error || 'probe failed') : undefined, preferred: gemini.PREFERRED_MODELS.includes(m) };
     });
     res.json({ status: true, data: { configured: true, source: gemini.keySource(), models } });
   } catch (e) {
     res.status(400).json({ status: false, error: e.message || 'Could not fetch models from Google.' });
   }
+};
+
+// Probe ONE model on demand (fast: 1 attempt, 10s timeout) and cache it.
+export const probeAiModel = async (req, res) => {
+  const model = String(req.body?.model || '').replace(/^models\//, '').slice(0, 120);
+  if (!model) return res.status(400).json({ status: false, error: 'Model name required.' });
+  if (!gemini.geminiConfigured()) return res.status(400).json({ status: false, error: 'Gemini API key is not set — paste it in the AI Chatbot card first.' });
+  try {
+    const r = await gemini.probeModelFast(model);
+    gemini.setCachedProbe(model, r);
+    res.json({ status: true, data: { model: r.model, working: r.working, error: r.error } });
+  } catch (e) {
+    res.status(400).json({ status: false, error: e.message || 'Probe failed.' });
+  }
+};
+
+// Clear the probe cache so the next list call re-tests the models.
+export const refreshAiModels = (req, res) => {
+  gemini.clearProbeCache();
+  res.json({ status: true, data: { cleared: true } });
 };
 
 // Save a Gemini API key pasted in the dashboard. The key is validated
@@ -127,18 +146,27 @@ export const setAiSettings = (req, res) => {
 };
 
 // Test the bot without WhatsApp: type a customer message, get Gemini's reply.
+// If no model is selected/saved yet, auto-pick a working one (prefer
+// gemini-3-flash-preview, then gemini-3.5-flash-lite, then any cached
+// working model) and say so — never fail with "Select a model first"
+// just because the model list hasn't loaded yet.
 export const testAi = async (req, res) => {
   const t = tenantOf(req);
   const s = db.aiSettings[t] || {};
-  const model = String(req.body?.model || s.model || '');
   const instructions = req.body?.instructions !== undefined ? String(req.body.instructions) : (s.instructions || '');
   const message = String(req.body?.message || '').slice(0, 2000);
   if (!gemini.geminiConfigured()) return res.status(400).json({ status: false, error: 'Gemini API key is not set — paste it in the AI Chatbot card first.' });
-  if (!model) return res.status(400).json({ status: false, error: 'Select a model first.' });
   if (!message) return res.status(400).json({ status: false, error: 'Type a customer message to test.' });
+  let model = String(req.body?.model || s.model || '');
+  let autoSelected = false;
+  if (!model) {
+    model = (await gemini.pickDefaultModel()) || '';
+    autoSelected = !!model;
+  }
+  if (!model) return res.status(400).json({ status: false, error: 'No working model found right now — open the model list and press Test on a model, then try again.' });
   try {
     const reply = await gemini.generateReply(model, instructions, [], message);
-    res.json({ status: true, data: { model, reply } });
+    res.json({ status: true, data: { model, reply, autoSelected } });
   } catch (e) {
     res.status(400).json({ status: false, error: e.message || 'Gemini failed.' });
   }
