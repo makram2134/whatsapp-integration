@@ -40,6 +40,9 @@ input[type=checkbox]{width:auto}
 .main{flex:1;padding:18px;max-width:1180px;margin:0 auto;width:100%}
 .topbar{display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:30;flex-wrap:wrap}
 .accsw{max-width:210px;font-weight:600}
+.topchat{display:flex;align-items:center;gap:6px;white-space:nowrap}
+.topchat .tcl{font-size:13px;font-weight:600}
+.topchat.mixed .toggle{background:#f59e0b}
 .acctag{display:inline-block;background:var(--line);color:var(--text);border-radius:999px;padding:1px 8px;font-size:11px;font-weight:700;margin-left:6px;white-space:nowrap}
 .as-acct-head{font-weight:700;margin:12px 0 4px}
 .as-acct-head .muted{font-weight:400}
@@ -214,6 +217,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <div class="topbar"><button id="hamb" onclick="toggleSidebar()" aria-label="Menu">☰</button>
 <select id="accountSwitcher" class="accsw" onchange="changeAccount(this.value)" title="Account switch karein — ek account ya All Accounts"><option value="all">All Accounts</option></select>
 <button class="secondary" onclick="addAccount()" title="Naya WhatsApp account attach karein" style="padding:8px 10px">➕ Account</button>
+<span class="topchat" title="Chatbot ON/OFF — abhi dikh raha account (ya All Accounts)"><button type="button" class="toggle" id="topChatbotToggle" role="switch" aria-checked="false" onclick="toggleTopChatbot()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="tcl" id="topChatbotLabel">🤖 Chatbot: …</span></span>
 <div class="topsearch"><input id="globalSearch" placeholder="Search contacts, groups or messages... (Ctrl + K)" autocomplete="off" oninput="debouncedGlobalSearch(this.value)"><div class="search-results hidden" id="globalSearchResults"></div></div>
 <span class="muted" id="topStatus" style="margin-left:auto"></span>
 <button class="iconbtn" onclick="showSection('notifications')" title="Notifications">🔔<span class="n hidden" id="navNotifTop">0</span></button>
@@ -679,6 +683,13 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <div class="row"><input type="file" id="aiInstrFile" accept=".txt"><button class="secondary" onclick="uploadAiInstrFile()">Upload .txt</button></div>
 <div id="aiInstrFileStatus" class="muted"></div>
 <div class="toggle-row"><button type="button" class="toggle" id="aiGroups" role="switch" aria-checked="false" onclick="toggleAiGroups()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Groups mein bhi AI reply karein</span></div>
+<h3>Apply to — ye settings kis account(s) par lagayein?</h3>
+<div class="row" style="align-items:center;gap:14px;flex-wrap:wrap">
+<label><input type="radio" name="aiScope" value="selected" checked onchange="renderAiScope()"> Selected accounts</label>
+<label><input type="radio" name="aiScope" value="all" onchange="renderAiScope()"> All accounts</label>
+</div>
+<div id="aiScopeList" style="margin:6px 0"></div>
+<p class="muted" style="font-size:12px">Selected accounts mein jis account par tick hoga, Save dabate hi yehi instructions + model + ON/OFF us par lag jayega. All accounts par sab accounts update ho jayenge.</p>
 <button class="secondary" onclick="saveAiSettings()">Save AI settings</button> <span id="aiResult" class="muted"></span>
 <h3>🤖 AI per account — har number ki alag setting</h3>
 <p class="muted">Har account ka AI alag ON/OFF hota hai — ek number ka bot ON ho aur doosre ka OFF, to sirf ON wala reply dega. Toggle dabate hi <b>sirf us account</b> ki setting save hoti hai, doosre account ki nahi badalti.</p>
@@ -875,6 +886,7 @@ async function refreshAccountsStatus(){
   try{ const r=await fetch('/api/platform/accounts'); const j=await r.json(); const list=(j.data&&j.data.accounts)||[];
     for(const a of list){ const c=accountsCache.find(x=>x.tenantId===a.tenantId); if(c){ c.status=a.status; c.phoneNumber=a.phoneNumber; c.connected=a.connected; } }
     renderAccountSwitcher(); renderDisconnectBanner();
+    refreshTopChatbotToggle();
   }catch(e){}
 }
 function renderDisconnectBanner(){
@@ -894,6 +906,7 @@ function changeAccount(v){
   tenant=v; try{ localStorage.setItem('wa_view_tenant', v); }catch(e){}
   currentChat=null; chatTenant=null;
   renderAccountSwitcher(); renderTenants(); updatePerAccountNotes();
+  refreshTopChatbotToggle();
   refresh(); loadDashboard();
   if(currentSection && currentSection!=='dashboard') showSection(currentSection);
 }
@@ -2019,6 +2032,83 @@ async function loadAiAccountsPanel(){
     '<div class="muted" style="font-size:12px">Model: '+(a.model||'none')+' • Instructions: '+instr+' • Groups AI: '+(a.replyToGroups?'ON':'OFF')+(a.connected?'':' • <span style="color:#991b1b">Disconnected — bot reply nahi dega</span>')+'</div>'+
     (copySel?'<div style="margin-top:6px">'+copySel+'</div>':'')+'</div>';
   }).join('');
+  refreshTopChatbotToggle();
+  renderAiScope();
+}
+// ---- Dashboard-top chatbot toggle (v5.7.2) ----
+// Top bar mein account switcher ke saath: abhi dikh raha account (ek
+// account select ho to uska) ya All Accounts (sab ka combined state).
+// Single account: tap karte hi SIRF us account ka AI flip hota hai.
+// All: ON = sab ON, OFF = sab OFF, Mixed = kuch ON kuch OFF (amber);
+// tap karne par confirm ke baad sab ko ek jaisa kar diya jata hai.
+let topChatbotState={mode:'single',tid:null,on:false,mixed:false};
+function refreshTopChatbotToggle(){
+  const btn=document.getElementById('topChatbotToggle'), lab=document.getElementById('topChatbotLabel'), wrap=btn?.parentElement;
+  if(!btn||!lab) return;
+  if(!aiAccountsCache.length){ lab.textContent='🤖 Chatbot: …'; setToggle(btn,false); if(wrap) wrap.classList.remove('mixed'); return; }
+  if(tenant!=='all'){
+    const a=aiAccountsCache.find(x=>x.tenantId===tenant);
+    const on=!!a?.enabled;
+    topChatbotState={mode:'single',tid:tenant,on,mixed:false};
+    setToggle(btn,on);
+    lab.textContent='🤖 Chatbot: '+(on?'ON':'OFF')+' — '+accountLabelOf(tenant);
+    if(wrap) wrap.classList.remove('mixed');
+  } else {
+    const onCount=aiAccountsCache.filter(x=>x.enabled).length;
+    const allOn=onCount===aiAccountsCache.length, allOff=onCount===0;
+    topChatbotState={mode:'all',tid:null,on:allOn,mixed:!allOn&&!allOff};
+    setToggle(btn,allOn);
+    lab.textContent='🤖 Chatbot: '+(allOn?'ON':allOff?'OFF':'Mixed')+' — All Accounts';
+    if(wrap) wrap.classList.toggle('mixed',!allOn&&!allOff);
+  }
+}
+async function toggleTopChatbot(){
+  if(!aiAccountsCache.length) await loadAiAccountsPanel();
+  if(!aiAccountsCache.length){ showToast('Accounts load nahi hue — dobara try karein.','err'); return; }
+  const btn=document.getElementById('topChatbotToggle');
+  if(topChatbotState.mode==='single'){
+    const tid=topChatbotState.tid, next=!topChatbotState.on;
+    setToggle(btn,next);
+    const r=await platT(tid,'/ai/settings',{enabled:next});
+    if(r.status){
+      showToast(accountLabelOf(tid)+' — AI Chatbot '+(next?'ON ✓':'OFF'),'ok');
+      await loadAiAccountsPanel();
+      if(tid===apiTenant()) loadAi();
+    } else { setToggle(btn,!next); showToast('Save nahi hua: '+r.error,'err'); }
+    return;
+  }
+  // All Accounts: sab ko ek jaisa karein — Mixed ya OFF ho to sab ON, sab ON ho to sab OFF.
+  const target=!topChatbotState.on;
+  const names=aiAccountsCache.map(a=>accountLabelOf(a.tenantId)+(a.phoneNumber?' ('+a.phoneNumber+')':'')).join('\n');
+  if(!confirm('All accounts par chatbot '+(target?'ON':'OFF')+' kar dun?\n\n'+names)) return;
+  let ok=0, fail=0;
+  for(const a of aiAccountsCache){
+    const r=await platT(a.tenantId,'/ai/settings',{enabled:target});
+    if(r.status) ok++; else fail++;
+  }
+  await loadAiAccountsPanel(); loadAi();
+  showToast(ok?('Chatbot '+(target?'ON':'OFF')+' ✓ — '+ok+' account(s) updated'+(fail?' • '+fail+' failed':'')):'Kisi account par save nahi hua.', ok?'ok':'err');
+}
+// ---- AI scope selector (v5.7.2): Save kis account(s) par lagayein ----
+function aiScopeMode(){
+  const r=document.querySelector('input[name="aiScope"]:checked');
+  return r?r.value:'selected';
+}
+function renderAiScope(){
+  const box=document.getElementById('aiScopeList'); if(!box) return;
+  const mode=aiScopeMode();
+  if(mode==='all'){ box.innerHTML='<p class="muted" style="font-size:12px">All accounts ('+aiAccountsCache.length+') update honge: '+aiAccountsCache.map(a=>accountLabelOf(a.tenantId)).join(', ')+'</p>'; return; }
+  // Selected: har account ka checkbox — live status dot + AI state ke saath.
+  // Current account pehle se tick hota hai (yehi pehle wala behaviour hai).
+  box.innerHTML=aiAccountsCache.length?aiAccountsCache.map(a=>{
+    const dot=a.connected?'🟢':(a.status&&a.status!=='DISCONNECTED'?'🟡':'⚪');
+    const checked=a.tenantId===apiTenant()?' checked':'';
+    return '<label style="display:block;margin:4px 0"><input type="checkbox" class="aiScopeCb" value="'+a.tenantId+'"'+checked+'> '+dot+' '+a.label+(a.phoneNumber?' ('+a.phoneNumber+')':'')+' — AI '+(a.enabled?'ON':'OFF')+(a.connected?'':' (Disconnected)')+'</label>';
+  }).join(''):'<p class="muted">Accounts load ho rahe hain…</p>';
+}
+function aiScopeTargets(){
+  if(aiScopeMode()==='all') return aiAccountsCache.map(a=>a.tenantId);
+  return Array.from(document.querySelectorAll('.aiScopeCb:checked')).map(c=>c.value);
 }
 async function toggleAiForAccount(tid, el){
   const next=!el.classList.contains('on');
@@ -2105,10 +2195,33 @@ async function removeAiKey(){
 async function saveAiSettings(){
   // Saves the instructions text. The toggle + model come from the cache
   // (already saved the moment they were tapped), so this can never wipe them.
+  // v5.7.2: phir "Apply to" scope ke hisaab se baaki accounts par bhi lagayein.
+  const mode=aiScopeMode();
+  let targets=aiScopeTargets();
+  if(mode==='selected' && !targets.length){ showToast('Koi account select nahi — kam se kam ek account tick karein.','err'); return; }
   aiSettingsCache.instructions=document.getElementById('aiInstructions').value;
   const r=await postAiSettings();
-  if(r.status){ updateAiStatusLine(r.data); showToast('AI settings saved ✓','ok'); loadAiAccountsPanel(); }
-  else showToast('Error: '+r.error,'err');
+  if(!r.status){ showToast('Error: '+r.error,'err'); return; }
+  updateAiStatusLine(r.data);
+  const src=apiTenant();
+  const savedBody={enabled:!!r.data.enabled,model:r.data.model||'',instructions:r.data.instructions||'',replyToGroups:!!r.data.replyToGroups};
+  const updated=[src];
+  if(mode==='all'){
+    const others=aiAccountsCache.filter(a=>a.tenantId!==src);
+    if(others.length){
+      const cp=await plat('/ai/copy',{sourceTenant:src,targetTenant:'all'});
+      if(cp.status) updated.push(...(cp.data.targets||[]));
+      else { showToast('Is account par save ho gaya, baaki accounts par copy nahi hua: '+cp.error,'err'); }
+    }
+  } else {
+    const others=targets.filter(t=>t!==src);
+    for(const t of others){
+      const rr=await platT(t,'/ai/settings',savedBody);
+      if(rr.status) updated.push(t); else showToast(accountLabelOf(t)+' par save nahi hua: '+rr.error,'err');
+    }
+  }
+  loadAiAccountsPanel();
+  showToast('AI settings saved ✓ — '+updated.map(accountLabelOf).join(', '),'ok');
 }
 async function testAi(){
   const msg=document.getElementById('aiTestMsg').value.trim();
@@ -2178,6 +2291,6 @@ async function loadAnalytics(){
 async function loadSettings(){ const r=await crm('/settings'); if(r.data){ document.getElementById('gapMin').value=r.data.gapMin; document.getElementById('gapMax').value=r.data.gapMax; } }
 async function saveSettings(){ const r=await crm('/settings',{gapMin:+document.getElementById('gapMin').value,gapMax:+document.getElementById('gapMax').value}); document.getElementById('gapResult').textContent=r.status?('Saved ✓ — random gap '+r.data.gapMin+'–'+r.data.gapMax+' sec'):('Error: '+r.error); }
 // init — pehle accounts load karein (switcher + settingsTenant), phir baaki data.
-loadAccountsCache().then(()=>{ refresh(); loadDashboard(); loadQuick(); loadContacts(); loadNotifications(); });
+loadAccountsCache().then(()=>{ refresh(); loadDashboard(); loadQuick(); loadContacts(); loadNotifications(); loadAiAccountsPanel(); });
 initNotifToggles(); setInterval(refresh,5000);
 </script></body></html>
