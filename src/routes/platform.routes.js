@@ -25,6 +25,8 @@ router.delete('/ai/instructions-file', p.deleteAiInstructionFile);
 router.get('/ai/memory/:chatId', p.getAiMemory);
 router.get('/ai/settings', p.getAiSettings);
 router.post('/ai/settings', p.setAiSettings);
+router.get('/ai/accounts-status', p.getAiAccountsStatus);
+router.post('/ai/copy', p.copyAiSettings);
 router.post('/ai/test', p.testAi);
 // Health + Warm-Up (v5.6)
 router.get('/health', p.getHealth);

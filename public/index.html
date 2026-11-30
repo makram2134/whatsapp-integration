@@ -258,6 +258,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <!-- DASHBOARD -->
 <section id="sec-dashboard">
 <div class="dash-head"><div><h1>Welcome Back! 👋</h1><p class="muted">Here's what's happening with your WhatsApp business today.</p></div><span class="syspill" id="sysPill">● Checking…</span></div>
+<div id="disconnectBanner"></div>
 <div class="dash-cards">
   <div class="dash-card"><div class="lbl">📱 Connected Accounts</div><div class="num" id="dcAccounts">—</div><div class="sub" id="dcAccountsSub"></div></div>
   <div class="dash-card"><div class="lbl">👥 Total Contacts</div><div class="num" id="dcContacts">—</div><div class="sub" id="dcContactsSub"></div></div>
@@ -294,6 +295,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <!-- CONNECTIONS -->
 <section id="sec-connections" class="hidden">
 <h1>WhatsApp Connections</h1>
+<div id="disconnectBannerConn"></div>
 <div class="card">
 <label class="muted">Account / Tenant — har account ka apna alag login</label>
 <select id="tenantSelect" onchange="changeTenant(this.value)"><option value="main">main</option></select>
@@ -653,6 +655,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <div id="followupList"></div>
 </div>
 <div class="card" id="aiCard"><h3>✨ AI Chatbot (Gemini)</h3>
+<p class="muted" id="aiAccountLabel"></p>
 <p class="muted">Gemini aapki instructions follow karke customers ko khud reply dega. Pehle keyword rules check hote hain — agar koi rule match na kare to AI reply karta hai.</p>
 <p><b>API key status:</b> <span id="aiKeyStatus">Checking...</span></p>
 <div id="aiKeyForm">
@@ -677,6 +680,10 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <div id="aiInstrFileStatus" class="muted"></div>
 <div class="toggle-row"><button type="button" class="toggle" id="aiGroups" role="switch" aria-checked="false" onclick="toggleAiGroups()"><span class="knob"></span><span class="tlabel">OFF</span></button><span class="ttext">Groups mein bhi AI reply karein</span></div>
 <button class="secondary" onclick="saveAiSettings()">Save AI settings</button> <span id="aiResult" class="muted"></span>
+<h3>🤖 AI per account — har number ki alag setting</h3>
+<p class="muted">Har account ka AI alag ON/OFF hota hai — ek number ka bot ON ho aur doosre ka OFF, to sirf ON wala reply dega. Toggle dabate hi <b>sirf us account</b> ki setting save hoti hai, doosre account ki nahi badalti.</p>
+<div id="aiAccountsPanel"><p class="muted">Loading…</p></div>
+<p><button class="secondary" onclick="copyAiToAll()">📋 Copy these settings to ALL accounts</button> <span id="aiCopyResult" class="muted"></span></p>
 <h3>Test the bot (WhatsApp ke baghair)</h3>
 <div class="row"><input id="aiTestMsg" placeholder="Customer message, e.g. Price kya hai?"><button class="secondary" onclick="testAi()">Test reply</button></div>
 <div id="aiTestResult" class="muted"></div>
@@ -843,6 +850,7 @@ async function loadAccountsCache(){
   settingsTenant=connected?connected.tenantId:(accountsCache[0]?.tenantId||'main');
   renderAccountSwitcher();
   renderTenants();
+  renderDisconnectBanner();
   // Socket.IO: har account ke room mein join karein taaki All view mein bhi
   // sab accounts ki live updates (messages, presence, status) aayein.
   try{ for(const a of accountsCache) socket.emit('join:tenant', a.tenantId); }catch(e){}
@@ -856,6 +864,31 @@ function renderAccountSwitcher(){
   const lbl=document.getElementById('tenantLabel'); if(lbl) lbl.textContent=tenant==='all'?'All Accounts':accountLabelOf(tenant);
 }
 function renderTenants(){ const sel=document.getElementById('tenantSelect'); if(!sel) return; sel.innerHTML=''; accountsCache.forEach(a=>{ const o=document.createElement('option'); o.value=a.tenantId; o.textContent=a.label+(a.phoneNumber?' • '+a.phoneNumber:''); sel.appendChild(o); }); sel.value=(tenant==='all'?settingsTenant:tenant); }
+// ---- Disconnect banner (v5.7.1) ----
+// Koi bhi account DISCONNECTED/FAILED ho to Dashboard + Connections par
+// hamesha dikhne wala red banner — taaki user kabhi ye na samjhe ke dead
+// account live hai. Reconnect hote hi khud gayab ho jata hai.
+// Light status refresh: sirf status/phone update karta hai — settingsTenant
+// ko kabhi reset nahi karta (loadAccountsCache usko pehle connected account
+// par set karta hai, is liye status events par ye halka version use hota hai).
+async function refreshAccountsStatus(){
+  try{ const r=await fetch('/api/platform/accounts'); const j=await r.json(); const list=(j.data&&j.data.accounts)||[];
+    for(const a of list){ const c=accountsCache.find(x=>x.tenantId===a.tenantId); if(c){ c.status=a.status; c.phoneNumber=a.phoneNumber; c.connected=a.connected; } }
+    renderAccountSwitcher(); renderDisconnectBanner();
+  }catch(e){}
+}
+function renderDisconnectBanner(){
+  const down=accountsCache.filter(a=>a.status==='DISCONNECTED'||a.status==='FAILED');
+  const html=down.length?down.map(a=>'<div style="background:#fee2e2;border:1px solid #fca5a5;color:#991b1b;border-radius:8px;padding:10px;margin:8px 0"><b>⚠️ '+a.label+(a.phoneNumber?' ('+a.phoneNumber+')':'')+' disconnected hai</b> — is number par chatbot reply nahi dega aur messages nahi jayenge. <button class="secondary" onclick="reconnectAccount(\''+a.tenantId+'\')">Reconnect karein</button></div>').join(''):'';
+  const d1=document.getElementById('disconnectBanner'); if(d1) d1.innerHTML=html;
+  const d2=document.getElementById('disconnectBannerConn'); if(d2) d2.innerHTML=html;
+}
+function reconnectAccount(tid){
+  changeAccount(tid);
+  showSection('connections');
+  doConnect();
+  showToast('Reconnecting '+accountLabelOf(tid)+' — QR aane ka intezar karein…','ok');
+}
 // Switch view: ek account ya All Accounts. Page reload nahi — data dobara load hota hai.
 function changeAccount(v){
   tenant=v; try{ localStorage.setItem('wa_view_tenant', v); }catch(e){}
@@ -891,10 +924,10 @@ async function addTenant(){
 const socket = io({ withCredentials: true });
 socket.on('connect', () => { const rooms=accountsCache.length?accountsCache.map(a=>a.tenantId):[tenant]; for(const t of new Set([...rooms, apiTenant()])) socket.emit('join:tenant', t); });
 socket.on('whatsapp:qr', d => { document.getElementById('qr').innerHTML='<img src="'+d.qrCode+'">'; });
-socket.on('whatsapp:status', d => setStatus(d));
-socket.on('whatsapp:ready', d => { document.getElementById('phoneLine').textContent='Connected: '+(d.phoneNumber||''); });
+socket.on('whatsapp:status', d => { setStatus(d); refreshAccountsStatus(); });
+socket.on('whatsapp:ready', d => { document.getElementById('phoneLine').textContent='Connected: '+(d.phoneNumber||''); refreshAccountsStatus(); });
 socket.on('whatsapp:authenticated', () => { document.getElementById('statusLine').textContent='Linking...'; });
-socket.on('whatsapp:disconnected', () => { document.getElementById('phoneLine').textContent=''; });
+socket.on('whatsapp:disconnected', () => { document.getElementById('phoneLine').textContent=''; refreshAccountsStatus(); });
 socket.on('whatsapp:message', m => { loadConversations(); if(currentChat===m.chatId){ loadChatMessages(); renderDetails(); } notify('New message', (m.name||m.from)+': '+(m.text||'['+m.type+']'), m.chatId); });
 socket.on('whatsapp:presence', p => { updatePresenceUI(p); });
 socket.on('whatsapp:typing', t => {
@@ -973,6 +1006,7 @@ async function doDisconnect(){ await api('/disconnect',{wipeAuth:false}); refres
 async function doPair(){ const ph=document.getElementById('pairPhone').value; const r=await api('/pair-code',{phoneNumber:ph}); document.getElementById('codeLine').textContent=r.data?.pairingCode||r.error||''; if(r.data?.pairingCode) showToast('Code mil gaya — 60 second ke andar phone mein enter karein, warna expire ho jayega!'); }
 function cleanPhone(v){ let d=(v||'').replace(/\D/g,''); if(d.startsWith('00')) d=d.slice(2); if(d.length===11&&d.startsWith('0')) d='92'+d.slice(1); else if(d.length===10&&d.startsWith('3')) d='92'+d; return d; }
 async function loadAccounts(){
+  renderDisconnectBanner();
   const r=await fetch('/api/platform/accounts'); const j=await r.json(); const list=(j.data&&j.data.accounts)||[];
   const d=document.getElementById('accountsList');
   if(!list.length){ d.innerHTML='<p class="muted">No accounts yet — Connect se pehla account link karein.</p>'; return; }
@@ -981,6 +1015,7 @@ async function loadAccounts(){
 // ---- Dashboard (reference layout: stat cards, activity chart, donut, lists) ----
 let activitySeriesCache=[], chartRangeDays=7;
 async function loadDashboard(){
+  renderDisconnectBanner();
   const r=await platAll('/analytics'); const a=r.data||{};
   const connected=a.accounts?.connected||0, total=a.accounts?.total||0, unknown=a.accounts?.unknown||0;
   const pill=document.getElementById('sysPill');
@@ -1867,6 +1902,12 @@ async function loadAi(){
   setToggle(document.getElementById('aiGroups'),aiSettingsCache.replyToGroups);
   aiSelectedModel=aiSettingsCache.model;
   updateAiStatusLine(aiSettingsCache);
+  // v5.7.1: saaf batayein ye form KIS account ki settings hai — warna user
+  // galat account ki instructions badal dega (main2 par "SIR ALI" save thi,
+  // main ka box khaali tha, aur pata hi nahi chala).
+  const aLab=accountsCache.find(x=>x.tenantId===apiTenant());
+  document.getElementById('aiAccountLabel').innerHTML='Settings for: <b>'+accountLabelOf(apiTenant())+'</b>'+(aLab?.phoneNumber?' ('+aLab.phoneNumber+')':'')+' — upar se account switch karke kisi aur account ki settings edit karein.';
+  loadAiAccountsPanel();
   refreshInstrFileStatus(d.instructionFile||{attached:false});
   const src=d.source||null;
   document.getElementById('aiKeyStatus').innerHTML=d.configured?'✅ <b>Configured</b> — key server par set hai.':'❌ <b>Not configured</b> — neeche apni Gemini API key paste karein.';
@@ -1960,6 +2001,50 @@ async function postAiSettings(){
 function updateAiStatusLine(d){
   document.getElementById('aiResult').textContent='Saved ✓ — bot '+(d.enabled?'ON':'OFF')+' • Model: '+(d.model||'none');
 }
+// ---- AI per account panel (v5.7.1) ----
+// Har account ki apni row: live status, AI toggle, model, instructions
+// saved/empty. Toggle dabate hi SIRF us account ki setting save hoti hai.
+let aiAccountsCache=[];
+async function loadAiAccountsPanel(){
+  const el=document.getElementById('aiAccountsPanel'); if(!el) return;
+  const r=await fetch('/api/platform/ai/accounts-status'); const j=await r.json();
+  const list=(j.data&&j.data.accounts)||[]; aiAccountsCache=list;
+  if(!list.length){ el.innerHTML='<p class="muted">No accounts yet.</p>'; return; }
+  el.innerHTML=list.map(a=>{
+    const dot=a.connected?'🟢':(a.status&&a.status!=='DISCONNECTED'?'🟡':'⚪');
+    const instr=a.instructionsSaved?('Saved • '+a.instructionsLength+' chars'):('<span style="color:#b45309"><b>Empty</b> — instructions nahi hain</span>');
+    const others=list.filter(x=>x.tenantId!==a.tenantId);
+    const copySel=others.length?'<select id="copyFrom-'+a.tenantId+'">'+others.map(x=>'<option value="'+x.tenantId+'">Copy from '+x.label+'</option>').join('')+'</select> <button class="secondary" onclick="copyAiFrom(\''+a.tenantId+'\')">Copy</button>':'';
+    return '<div class="hist"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><b>'+dot+' '+a.label+(a.phoneNumber?' ('+a.phoneNumber+')':'')+'</b> <span class="muted">'+a.status+'</span> <button type="button" class="toggle'+(a.enabled?' on':'')+'" role="switch" aria-checked="'+(a.enabled?'true':'false')+'" onclick="toggleAiForAccount(\''+a.tenantId+'\',this)"><span class="knob"></span><span class="tlabel">'+(a.enabled?'ON':'OFF')+'</span></button></div>'+
+    '<div class="muted" style="font-size:12px">Model: '+(a.model||'none')+' • Instructions: '+instr+' • Groups AI: '+(a.replyToGroups?'ON':'OFF')+(a.connected?'':' • <span style="color:#991b1b">Disconnected — bot reply nahi dega</span>')+'</div>'+
+    (copySel?'<div style="margin-top:6px">'+copySel+'</div>':'')+'</div>';
+  }).join('');
+}
+async function toggleAiForAccount(tid, el){
+  const next=!el.classList.contains('on');
+  setToggle(el,next);
+  const r=await platT(tid,'/ai/settings',{enabled:next});
+  if(r.status){ showToast(accountLabelOf(tid)+' — AI '+(next?'ON ✓':'OFF'),'ok'); loadAiAccountsPanel(); if(tid===apiTenant()) loadAi(); }
+  else { setToggle(el,!next); showToast('Save nahi hua: '+r.error,'err'); }
+}
+async function copyAiFrom(targetTid){
+  const sel=document.getElementById('copyFrom-'+targetTid);
+  const src=sel?sel.value:'';
+  if(!src) return;
+  if(!confirm(accountLabelOf(src)+' ki AI settings (ON/OFF, model, instructions, groups) copy karke '+accountLabelOf(targetTid)+' par lagayein?')) return;
+  const r=await plat('/ai/copy',{sourceTenant:src,targetTenant:targetTid});
+  if(r.status){ showToast('Copied ✓ — '+accountLabelOf(targetTid)+' updated','ok'); loadAiAccountsPanel(); if(targetTid===apiTenant()) loadAi(); }
+  else showToast('Copy nahi hua: '+r.error,'err');
+}
+async function copyAiToAll(){
+  const src=apiTenant();
+  const others=accountsCache.filter(a=>a.tenantId!==src);
+  if(!others.length){ showToast('Copy karne ke liye koi aur account nahi hai.','err'); return; }
+  if(!confirm(accountLabelOf(src)+' ki AI settings (ON/OFF, model, instructions, groups) in accounts par copy karein?\n\n'+others.map(a=>accountLabelOf(a.tenantId)+(a.phoneNumber?' ('+a.phoneNumber+')':'')).join('\n'))) return;
+  const r=await plat('/ai/copy',{sourceTenant:src,targetTenant:'all'});
+  if(r.status){ document.getElementById('aiCopyResult').textContent='Copied ✓ to '+r.data.targets.map(accountLabelOf).join(', '); showToast('AI settings copied to ALL accounts ✓','ok'); loadAiAccountsPanel(); }
+  else showToast('Copy nahi hua: '+r.error,'err');
+}
 // Tapping a model row selects it AND saves it to the server at once
 // (highlight + "Model:" line update immediately). The row's Test button
 // stops propagation so testing never triggers a select.
@@ -1967,7 +2052,7 @@ async function selectAiModel(m){
   aiSelectedModel=m; aiSettingsCache.model=m;
   drawAiModels();
   const r=await postAiSettings();
-  if(r.status){ updateAiStatusLine(r.data); showToast('Model selected: '+m+' ✓','ok'); }
+  if(r.status){ updateAiStatusLine(r.data); showToast('Model selected: '+m+' ✓','ok'); loadAiAccountsPanel(); }
   else showToast('Model save nahi hua: '+r.error,'err');
 }
 async function toggleAiEnabled(){
@@ -1975,7 +2060,7 @@ async function toggleAiEnabled(){
   const next=!togOn('aiEnabled');
   setToggle(el,next); aiSettingsCache.enabled=next;
   const r=await postAiSettings();
-  if(r.status){ updateAiStatusLine(r.data); showToast('AI Chatbot '+(next?'ON ✓':'OFF'),'ok'); }
+  if(r.status){ updateAiStatusLine(r.data); showToast('AI Chatbot '+(next?'ON ✓':'OFF'),'ok'); loadAiAccountsPanel(); }
   else { setToggle(el,!next); aiSettingsCache.enabled=!next; showToast('Save nahi hua: '+r.error,'err'); }
 }
 async function toggleAiGroups(){
@@ -1983,7 +2068,7 @@ async function toggleAiGroups(){
   const next=!togOn('aiGroups');
   setToggle(el,next); aiSettingsCache.replyToGroups=next;
   const r=await postAiSettings();
-  if(r.status){ updateAiStatusLine(r.data); showToast('Group AI reply '+(next?'ON ✓':'OFF'),'ok'); }
+  if(r.status){ updateAiStatusLine(r.data); showToast('Group AI reply '+(next?'ON ✓':'OFF'),'ok'); loadAiAccountsPanel(); }
   else { setToggle(el,!next); aiSettingsCache.replyToGroups=!next; showToast('Save nahi hua: '+r.error,'err'); }
 }
 // ---- Gemini API key (paste in the dashboard) ----
@@ -2022,7 +2107,7 @@ async function saveAiSettings(){
   // (already saved the moment they were tapped), so this can never wipe them.
   aiSettingsCache.instructions=document.getElementById('aiInstructions').value;
   const r=await postAiSettings();
-  if(r.status){ updateAiStatusLine(r.data); showToast('AI settings saved ✓','ok'); }
+  if(r.status){ updateAiStatusLine(r.data); showToast('AI settings saved ✓','ok'); loadAiAccountsPanel(); }
   else showToast('Error: '+r.error,'err');
 }
 async function testAi(){

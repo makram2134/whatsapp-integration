@@ -253,14 +253,67 @@ export const getAiSettings = (req, res) => {
 export const setAiSettings = (req, res) => {
   const t = tenantOf(req);
   const b = req.body || {};
+  // v5.7.1: MERGE, don't replace — a per-account toggle POSTs only
+  // {enabled} and must never wipe that account's model/instructions.
+  const cur = db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false };
   db.aiSettings[t] = {
-    enabled: b.enabled === true,
-    model: String(b.model || '').slice(0, 120),
-    instructions: String(b.instructions || '').slice(0, 4000),
-    replyToGroups: b.replyToGroups === true,
+    enabled: b.enabled !== undefined ? b.enabled === true : cur.enabled,
+    model: b.model !== undefined ? String(b.model || '').slice(0, 120) : cur.model,
+    instructions: b.instructions !== undefined ? String(b.instructions || '').slice(0, 4000) : cur.instructions,
+    replyToGroups: b.replyToGroups !== undefined ? b.replyToGroups === true : cur.replyToGroups,
   };
   persist('aiSettings');
   res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), ...db.aiSettings[t] } });
+};
+
+// ---------- Per-account AI status + copy (v5.7.1) ----------
+// One call for the "AI per account" panel: every attached account with its
+// live status and its own AI settings, so the user can see at a glance
+// which number's bot is ON, which model it uses, and whether its
+// instructions are saved or empty.
+export const getAiAccountsStatus = (req, res) => {
+  const sessions = svc.listSessions();
+  const byId = {};
+  for (const s of sessions) byId[s.tenantId] = s;
+  const accounts = knownTenants().map((t, i) => {
+    const s = byId[t] || { tenantId: t, status: 'DISCONNECTED', phoneNumber: null };
+    const ai = db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false };
+    return {
+      tenantId: t, label: accountLabel(t), accountNo: i + 1,
+      status: s.status, phoneNumber: s.phoneNumber, connected: s.status === 'CONNECTED',
+      enabled: !!ai.enabled, model: ai.model || '', replyToGroups: !!ai.replyToGroups,
+      instructionsSaved: !!(ai.instructions || '').trim(),
+      instructionsLength: (ai.instructions || '').length,
+      configured: gemini.geminiConfigured(),
+    };
+  });
+  res.json({ status: true, data: { accounts } });
+};
+
+// Copy one account's AI settings (enabled/model/instructions/replyToGroups)
+// to another account, or to ALL other accounts (targetTenant 'all').
+// The fixed .txt instruction file is global and is NOT copied — it already
+// applies to every account.
+export const copyAiSettings = (req, res) => {
+  const tenants = knownTenants();
+  const source = String(req.body?.sourceTenant || '').trim();
+  const target = String(req.body?.targetTenant || '').trim();
+  if (!tenants.includes(source)) return res.status(400).json({ status: false, error: `Source account "${source}" nahi mila.` });
+  if (!target) return res.status(400).json({ status: false, error: 'Target account batayein.' });
+  const targets = target === 'all' ? tenants.filter(t => t !== source) : [target];
+  if (!targets.length) return res.status(400).json({ status: false, error: 'Copy karne ke liye koi aur account nahi hai.' });
+  for (const t of targets) {
+    if (!tenants.includes(t)) return res.status(400).json({ status: false, error: `Target account "${t}" nahi mila.` });
+  }
+  const s = db.aiSettings[source] || { enabled: false, model: '', instructions: '', replyToGroups: false };
+  const copied = {
+    enabled: !!s.enabled, model: String(s.model || '').slice(0, 120),
+    instructions: String(s.instructions || '').slice(0, 4000), replyToGroups: !!s.replyToGroups,
+  };
+  for (const t of targets) db.aiSettings[t] = { ...copied };
+  persist('aiSettings');
+  logActivity(source, 'gemini-ai', 'ai_copy', `AI settings copied from ${source} to ${targets.join(', ')}`);
+  res.json({ status: true, data: { sourceTenant: source, targets, settings: copied } });
 };
 
 // Test the bot without WhatsApp: type a customer message, get Gemini's reply.

@@ -39,6 +39,7 @@ function baseState(tenantId) {
     error: null,
     sock: null,
     watchdog: null,
+    autoRetried: false, // v5.7.1: one automatic reconnect after a non-logout drop
   };
 }
 
@@ -163,6 +164,7 @@ export const initializeSession = async (tenantId, forceNew = false) => {
     return getStatus(id); // no duplicate work — guide
   }
   if (!state) { state = baseState(id); sessions.set(id, state); }
+  state.autoRetried = false; // manual (re)connect resets the one-shot auto-retry
 
   if (state.sock) { try { state.sock.end(undefined); } catch {} state.sock = null; }
   if (state.watchdog) clearTimeout(state.watchdog);
@@ -299,6 +301,7 @@ export const initializeSession = async (tenantId, forceNew = false) => {
       }
       if (connection === 'open') {
         if (state.watchdog) clearTimeout(state.watchdog);
+        state.autoRetried = false; // connected again — the one-shot retry is available for the next drop
         const me = sock.user;
         setStatus(state, 'CONNECTED', {
           phoneNumber: me?.id?.split(':')[0] || me?.id || null,
@@ -344,6 +347,18 @@ export const initializeSession = async (tenantId, forceNew = false) => {
         emitToTenant(id, 'whatsapp:disconnected', { tenantId: id });
         pushNotification(id, 'connection', 'WhatsApp disconnected', state.error || 'Connection closed');
         emitToTenant(id, 'whatsapp:notification', { type: 'connection', title: 'WhatsApp disconnected', body: state.error || '' });
+        // v5.7.1: ONE automatic reconnect ~20s after a non-logout drop
+        // (network blip, server hiccup). Never loops forever, never retries
+        // after a real logout (401) — that path returns above.
+        if (!state.autoRetried) {
+          state.autoRetried = true;
+          console.log(`[${id}] auto-reconnect in 20s (one attempt, drop code ${code || 'unknown'})`);
+          logActivity(id, 'connection', 'auto_reconnect', `Connection dropped (${code || 'unknown'}) — one automatic reconnect in 20s.`);
+          setTimeout(() => {
+            const cur = sessions.get(id);
+            if (cur === state && state.status === 'DISCONNECTED') initializeSession(id).catch(() => {});
+          }, 20000);
+        }
       }
     });
   } catch (err) {
