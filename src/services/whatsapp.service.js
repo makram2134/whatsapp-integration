@@ -13,7 +13,7 @@ import {
 import { HttpsProxyAgent } from 'https-proxy-agent';
 import { emitToTenant } from '../core/socket.js';
 import { cleanTenantId, sessionPath, cleanPhone, chatIdFor, isImageName } from './whatsapp.helpers.js';
-import { db, persist, uid, storeMessage, upsertConversation, pushNotification, logActivity, uploadsDir } from './store.js';
+import { db, persist, uid, storeMessage, upsertConversation, pushNotification, logActivity, uploadsDir, knownTenants } from './store.js';
 import * as gemini from './gemini.service.js';
 import { isWarmupChat, warmupReplyAllowed, consumeWarmupTurn, logWarmupMessage } from './warmup.service.js';
 import { healthIsBad } from './health.service.js';
@@ -69,6 +69,11 @@ export const listSessions = () => {
         out.push({ tenantId: tid, status: 'DISCONNECTED', phoneNumber: null, pushName: null, error: null, saved: true });
     }
   } catch {}
+  // v5.7: also include registered accounts that never connected yet, so the
+  // account switcher shows every attached account (main, main2, main3...).
+  for (const tid of knownTenants()) {
+    if (!out.some(o => o.tenantId === tid)) out.push({ tenantId: tid, status: 'DISCONNECTED', phoneNumber: null, pushName: null, error: null });
+  }
   return out;
 };
 
@@ -727,82 +732,103 @@ export const getAnalytics = (tenantId) => {
 // v5.5: campaigns with a `targets` array (One-Click Auto Sender) send each target at its
 // own sendAt (random gaps), up to 3 due targets per campaign per 30s tick. If WhatsApp
 // is not connected, targets stay pending — they are NEVER marked failed while offline.
+// v5.7 MULTI-ACCOUNT: every target carries its own tenantId, and the scheduler sends
+// each target through THAT account's socket (not the campaign owner's). A target whose
+// account is DISCONNECTED or whose health is Weak/Critical stays pending and is
+// retried on later ticks. Campaigns live in exactly one tenant list (their owner);
+// the unique-campaign map below dedups them across tenants.
 export async function runDueCampaigns() {
   const now = Date.now();
-  for (const tenantId of Object.keys(db.campaigns || {})) {
-    const list = db.campaigns[tenantId] || [];
-    const connected = sessions.get(tenantId)?.status === 'CONNECTED';
-    // v5.6: Weak/Critical health auto-pauses this account's campaigns —
-    // targets stay pending (never marked failed) until health recovers.
-    if (healthIsBad(tenantId)) {
-      for (const c of list) {
-        if (c.status !== 'scheduled' && c.status !== 'running') continue;
+  // Unique campaigns across all tenants (id -> {c, owner}).
+  const unique = new Map();
+  for (const owner of Object.keys(db.campaigns || {})) {
+    for (const c of db.campaigns[owner] || []) {
+      if (!unique.has(c.id)) unique.set(c.id, { c, owner });
+    }
+  }
+  for (const { c, owner } of unique.values()) {
+    if (c.status === 'paused' || c.status === 'done' || c.status === 'failed') continue;
+    if (c.status !== 'scheduled' && c.status !== 'running') continue;
+    // ---- new-style (v5.5 auto-send): per-target sendAt, per-target account ----
+    if (Array.isArray(c.targets) && c.targets.length) {
+      const due = c.targets.filter(t => t.status === 'pending' && new Date(t.sendAt).getTime() <= now).slice(0, 3);
+      if (!due.length) continue;
+      let healthSkipped = 0, sentAny = false;
+      for (const t of due) {
+        const tt = t.tenantId || owner; // v5.7: send through the TARGET's account
+        // v5.6 health: a Weak/Critical account pauses its own targets only.
+        if (healthIsBad(tt)) { healthSkipped++; continue; }
+        if (sessions.get(tt)?.status !== 'CONNECTED') continue; // offline: leave pending
+        try {
+          await sendMessage(tt, t.kind === 'group' ? { groupJid: t.target, message: c.message, attachments: c.attachments || [] } : { phone: t.target, message: c.message, attachments: c.attachments || [] });
+          t.status = 'sent'; t.sentAt = new Date().toISOString();
+          c.results = c.results || []; c.results.push({ target: t.target, ok: true, time: t.sentAt });
+          sentAny = true;
+        } catch (e) {
+          t.status = 'failed'; t.sentAt = new Date().toISOString(); t.error = e.message;
+          c.results = c.results || []; c.results.push({ target: t.target, ok: false, time: t.sentAt, error: e.message });
+        }
+        persist('campaigns');
+      }
+      if (sentAny) { c.pausedByHealth = false; c.healthPauseNotified = false; if (c.status === 'scheduled') c.status = 'running'; }
+      if (healthSkipped > 0 && !sentAny && due.length === healthSkipped) {
+        // Every due target was health-paused — say so once, keep them pending.
         c.pausedByHealth = true;
         if (!c.healthPauseNotified) {
           c.healthPauseNotified = true;
-          pushNotification(tenantId, 'health', `Campaign "${c.name}" auto-paused`, 'Account health Weak/Critical hai — abhi zyada message mat bhejo. Campaign pending rahega, recover hote hi chalega.');
-          logActivity(tenantId, 'health', 'campaign_auto_pause', `"${c.name}" paused — health Weak/Critical`);
+          pushNotification(owner, 'health', `Campaign "${c.name}" auto-paused`, 'Kisi account ki health Weak/Critical hai — abhi zyada message mat bhejo. Campaign pending rahega, recover hote hi chalega.');
+          logActivity(owner, 'health', 'campaign_auto_pause', `"${c.name}" paused — health Weak/Critical`);
         }
+      }
+      c.sent = c.targets.filter(t => t.status === 'sent').length;
+      c.failed = c.targets.filter(t => t.status === 'failed').length;
+      if (c.targets.every(t => t.status !== 'pending')) {
+        c.status = c.failed > 0 && c.sent === 0 ? 'failed' : 'done';
+        c.finishedAt = new Date().toISOString();
+        persist('campaigns');
+        pushNotification(owner, 'campaign', `Campaign "${c.name}" ${c.status}`, `${c.sent} sent, ${c.failed} failed`);
+        emitToTenant(owner, 'whatsapp:notification', { type: 'campaign', title: `Campaign "${c.name}" ${c.status}`, body: `${c.sent} sent, ${c.failed} failed` });
+        logActivity(owner, 'scheduler', 'campaign_run', `${c.name}: ${c.sent} sent, ${c.failed} failed`);
+      } else persist('campaigns');
+      continue;
+    }
+    // ---- legacy campaigns (no targets array): old all-at-once behaviour ----
+    const connected = sessions.get(owner)?.status === 'CONNECTED';
+    // v5.6: Weak/Critical health auto-pauses this account's campaigns —
+    // targets stay pending (never marked failed) until health recovers.
+    if (healthIsBad(owner)) {
+      c.pausedByHealth = true;
+      if (!c.healthPauseNotified) {
+        c.healthPauseNotified = true;
+        pushNotification(owner, 'health', `Campaign "${c.name}" auto-paused`, 'Account health Weak/Critical hai — abhi zyada message mat bhejo. Campaign pending rahega, recover hote hi chalega.');
+        logActivity(owner, 'health', 'campaign_auto_pause', `"${c.name}" paused — health Weak/Critical`);
       }
       persist('campaigns');
       continue;
     }
-    for (const c of list) {
-      if (c.pausedByHealth) { c.pausedByHealth = false; c.healthPauseNotified = false; persist('campaigns'); }
-      if (c.status === 'paused' || c.status === 'done' || c.status === 'failed') continue;
-      if (c.status !== 'scheduled' && c.status !== 'running') continue;
-      if (!connected) continue; // offline: leave everything pending, keep trying later ticks
-      // ---- new-style (v5.5 auto-send): per-target sendAt ----
-      if (Array.isArray(c.targets) && c.targets.length) {
-        const due = c.targets.filter(t => t.status === 'pending' && new Date(t.sendAt).getTime() <= now).slice(0, 3);
-        if (!due.length) continue;
-        if (c.status === 'scheduled') { c.status = 'running'; persist('campaigns'); }
-        for (const t of due) {
-          try {
-            await sendMessage(tenantId, t.kind === 'group' ? { groupJid: t.target, message: c.message, attachments: c.attachments || [] } : { phone: t.target, message: c.message, attachments: c.attachments || [] });
-            t.status = 'sent'; t.sentAt = new Date().toISOString();
-            c.results = c.results || []; c.results.push({ target: t.target, ok: true, time: t.sentAt });
-          } catch (e) {
-            t.status = 'failed'; t.sentAt = new Date().toISOString(); t.error = e.message;
-            c.results = c.results || []; c.results.push({ target: t.target, ok: false, time: t.sentAt, error: e.message });
-          }
-          persist('campaigns');
-        }
-        c.sent = c.targets.filter(t => t.status === 'sent').length;
-        c.failed = c.targets.filter(t => t.status === 'failed').length;
-        if (c.targets.every(t => t.status !== 'pending')) {
-          c.status = c.failed > 0 && c.sent === 0 ? 'failed' : 'done';
-          c.finishedAt = new Date().toISOString();
-          persist('campaigns');
-          pushNotification(tenantId, 'campaign', `Campaign "${c.name}" ${c.status}`, `${c.sent} sent, ${c.failed} failed`);
-          emitToTenant(tenantId, 'whatsapp:notification', { type: 'campaign', title: `Campaign "${c.name}" ${c.status}`, body: `${c.sent} sent, ${c.failed} failed` });
-          logActivity(tenantId, 'scheduler', 'campaign_run', `${c.name}: ${c.sent} sent, ${c.failed} failed`);
-        } else persist('campaigns');
-        continue;
-      }
-      // ---- legacy campaigns (no targets array): old all-at-once behaviour ----
-      if (!c.scheduledAt || new Date(c.scheduledAt).getTime() > now) continue;
-      c.status = 'running'; c.results = c.results || []; persist('campaigns');
-      let sent = 0, failed = 0;
-      const targets = c.targetType === 'group' ? (c.groupJids || []) : (c.phones || []);
-      for (const t of targets) {
-        if (c.results.some(r => r.target === t && r.ok)) continue; // don't resend successes on retry
-        try {
-          await sendMessage(tenantId, c.targetType === 'group' ? { groupJid: t, message: c.message, attachments: c.attachments || [] } : { phone: t, message: c.message, attachments: c.attachments || [] });
-          sent++; c.results.push({ target: t, ok: true, time: new Date().toISOString() });
-        } catch (e) { failed++; c.results.push({ target: t, ok: false, time: new Date().toISOString(), error: e.message }); }
-        persist('campaigns');
-        await sleep(1000);
-      }
-      c.sent = (c.results || []).filter(r => r.ok).length;
-      c.failed = (c.results || []).filter(r => !r.ok).length;
-      c.status = c.failed > 0 && c.sent === 0 ? 'failed' : 'done';
-      c.finishedAt = new Date().toISOString();
+    if (c.pausedByHealth) { c.pausedByHealth = false; c.healthPauseNotified = false; persist('campaigns'); }
+    if (!connected) continue; // offline: leave everything pending, keep trying later ticks
+    if (!c.scheduledAt || new Date(c.scheduledAt).getTime() > now) continue;
+    c.status = 'running'; c.results = c.results || []; persist('campaigns');
+    let sent = 0, failed = 0;
+    const targets = c.targetType === 'group' ? (c.groupJids || []) : (c.phones || []);
+    for (const t of targets) {
+      if (c.results.some(r => r.target === t && r.ok)) continue; // don't resend successes on retry
+      try {
+        await sendMessage(owner, c.targetType === 'group' ? { groupJid: t, message: c.message, attachments: c.attachments || [] } : { phone: t, message: c.message, attachments: c.attachments || [] });
+        sent++; c.results.push({ target: t, ok: true, time: new Date().toISOString() });
+      } catch (e) { failed++; c.results.push({ target: t, ok: false, time: new Date().toISOString(), error: e.message }); }
       persist('campaigns');
-      pushNotification(tenantId, 'campaign', `Campaign "${c.name}" ${c.status}`, `${c.sent} sent, ${c.failed} failed`);
-      emitToTenant(tenantId, 'whatsapp:notification', { type: 'campaign', title: `Campaign "${c.name}" ${c.status}`, body: `${c.sent} sent, ${c.failed} failed` });
-      logActivity(tenantId, 'scheduler', 'campaign_run', `${c.name}: ${c.sent} sent, ${c.failed} failed`);
+      await sleep(1000);
     }
+    c.sent = (c.results || []).filter(r => r.ok).length;
+    c.failed = (c.results || []).filter(r => !r.ok).length;
+    c.status = c.failed > 0 && c.sent === 0 ? 'failed' : 'done';
+    c.finishedAt = new Date().toISOString();
+    persist('campaigns');
+    pushNotification(owner, 'campaign', `Campaign "${c.name}" ${c.status}`, `${c.sent} sent, ${c.failed} failed`);
+    emitToTenant(owner, 'whatsapp:notification', { type: 'campaign', title: `Campaign "${c.name}" ${c.status}`, body: `${c.sent} sent, ${c.failed} failed` });
+    logActivity(owner, 'scheduler', 'campaign_run', `${c.name}: ${c.sent} sent, ${c.failed} failed`);
   }
   // Recurring: create next occurrence when due
   await runDueRecurring();

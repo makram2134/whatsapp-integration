@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import multer from 'multer';
-import { db, persist, uid, tenantList, tenantObj, logActivity, pushNotification, uploadsDir } from '../services/store.js';
+import { db, persist, uid, tenantList, tenantObj, logActivity, pushNotification, uploadsDir, knownTenants, accountLabel, ensureTenant, nextTenantId } from '../services/store.js';
 import * as svc from '../services/whatsapp.service.js';
 import { cleanPhone } from '../services/whatsapp.helpers.js';
 import { computeHealth, healthRecommendation } from '../services/health.service.js';
@@ -40,28 +40,79 @@ export const uploadFile = (req, res) => {
 // Built from campaigns + the groups cache (filled when connected + "Load my groups").
 // Groups whose name is unknown (cache empty / not fetched) come back with groupName: null.
 export const getGroupsSchedule = (req, res) => {
-  const t = tenantOf(req);
-  const cache = db.groupsCache[t] || [];
-  const nameByJid = {};
-  for (const g of cache) nameByJid[g.jid] = g.name;
-  const camps = db.campaigns[t] || [];
-  const byJid = {};
-  const ensure = (jid) => { if (!byJid[jid]) byJid[jid] = { groupJid: jid, groupName: nameByJid[jid] || null, upcoming: [] }; return byJid[jid]; };
-  for (const c of camps) {
-    if (c.targetType !== 'group' || !Array.isArray(c.groupJids)) continue;
-    if (!['scheduled', 'running', 'paused'].includes(c.status)) continue;
-    for (const jid of c.groupJids) {
-      ensure(jid).upcoming.push({ campaignId: c.id, name: c.name, scheduledAt: c.scheduledAt || null, status: c.status, message: (c.message || '').slice(0, 120) });
+  // v5.7: tenant=all merges every account's groups + scheduled posts,
+  // each entry tagged with its tenantId (read-time merge only, never a copy).
+  // Multi-account campaigns live under their owner tenant, so each group
+  // target is attributed to ITS OWN account, not the owner's.
+  const tenants = isAll(req) ? knownTenants() : [tenantOf(req)];
+  const byKey = {};
+  const ensure = (tt, jid, name) => {
+    const k = tt + '|' + jid;
+    if (!byKey[k]) byKey[k] = { groupJid: jid, groupName: name || null, tenantId: tt, upcoming: [] };
+    return byKey[k];
+  };
+  for (const t of tenants) for (const g of (db.groupsCache[t] || [])) ensure(t, g.jid, g.name);
+  for (const owner of Object.keys(db.campaigns || {})) {
+    for (const c of db.campaigns[owner] || []) {
+      if (!['scheduled', 'running', 'paused'].includes(c.status)) continue;
+      const jids = (c.targetType === 'group' && Array.isArray(c.groupJids))
+        ? c.groupJids.map(j => ({ jid: j, tenantId: owner }))
+        : (c.targets || []).filter(x => x.kind === 'group').map(x => ({ jid: x.target, tenantId: x.tenantId || owner }));
+      for (const { jid, tenantId } of jids) {
+        if (!tenants.includes(tenantId)) continue;
+        ensure(tenantId, jid).upcoming.push({ campaignId: c.id, name: c.name, scheduledAt: c.scheduledAt || null, status: c.status, message: (c.message || '').slice(0, 120) });
+      }
     }
   }
-  for (const g of cache) ensure(g.jid); // groups with no upcoming posts still listed
-  const out = Object.values(byJid).map(g => ({ ...g, upcoming: g.upcoming.sort((a, b) => new Date(a.scheduledAt || 0) - new Date(b.scheduledAt || 0)) }));
+  const out = Object.values(byKey).map(g => ({ ...g, upcoming: g.upcoming.sort((a, b) => new Date(a.scheduledAt || 0) - new Date(b.scheduledAt || 0)) }));
   out.sort((a, b) => (a.groupName || a.groupJid).localeCompare(b.groupName || b.groupJid));
   res.json({ status: true, data: out });
 };
 
-const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.body?.tenantId || 'main';
+const tenantOf = (req) => req.headers['x-tenant-id'] || req.query.tenant || req.query.tenantId || req.body?.tenantId || 'main';
+const isAll = (req) => tenantOf(req) === 'all';
 const list = (map, t) => tenantList(map, t);
+
+// v5.7: when the UI is in "All Accounts" view and a per-chat endpoint is
+// called with tenant=all, find the account that actually owns this chat.
+function resolveChatTenant(req, chatId) {
+  const t = tenantOf(req);
+  if (t !== 'all') return t;
+  for (const tt of knownTenants()) {
+    if ((db.conversations[tt] || []).some(c => c.chatId === chatId)) return tt;
+  }
+  for (const tt of knownTenants()) {
+    if ((db.messages[tt] || []).some(m => m.chatId === chatId)) return tt;
+  }
+  return 'main';
+}
+
+// ---------- Accounts (v5.7 multi-account) ----------
+// Every attached account: registry + live sessions + saved creds + data.
+export const getAccounts = (req, res) => {
+  const sessions = svc.listSessions();
+  const byId = {};
+  for (const s of sessions) byId[s.tenantId] = s;
+  const accounts = knownTenants().map((t, i) => {
+    const s = byId[t] || { tenantId: t, status: 'DISCONNECTED', phoneNumber: null, pushName: null };
+    const hasData = !!((db.messages[t] || []).length || (db.conversations[t] || []).length || (db.campaigns[t] || []).length);
+    return { tenantId: t, label: accountLabel(t), accountNo: i + 1, status: s.status, phoneNumber: s.phoneNumber, pushName: s.pushName, connected: s.status === 'CONNECTED', hasData };
+  });
+  res.json({ status: true, data: { accounts } });
+};
+
+// Create the next account (main3, then main4, ...) — or a custom id.
+// Never reuses an existing tenant id, never overwrites main/main2.
+export const createAccount = (req, res) => {
+  const wanted = String(req.body?.tenantId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
+  if (wanted === 'all') return res.status(400).json({ status: false, error: '"all" is a view, not an account.' });
+  if (wanted && knownTenants().includes(wanted)) return res.status(400).json({ status: false, error: `Account "${wanted}" already exists.` });
+  const id = wanted ? ensureTenant(wanted) : ensureTenant(nextTenantId());
+  if (!id) return res.status(400).json({ status: false, error: 'Invalid account id.' });
+  const sessions = svc.listSessions();
+  const s = sessions.find(x => x.tenantId === id) || { status: 'DISCONNECTED', phoneNumber: null };
+  res.json({ status: true, data: { tenantId: id, label: accountLabel(id), status: s.status, phoneNumber: s.phoneNumber, connected: false } });
+};
 
 import * as gemini from '../services/gemini.service.js';
 
@@ -69,7 +120,7 @@ import * as gemini from '../services/gemini.service.js';
 // Per-account score from REAL data only — never invented. No data at all
 // returns hasData:false and the UI says so honestly.
 export const getHealth = (req, res) => {
-  const tenants = [...new Set([...svc.listSessions().map(s => s.tenantId), 'main', 'main2'])];
+  const tenants = knownTenants();
   const accounts = tenants.map(t => {
     const h = computeHealth(t);
     const st = svc.getStatus(t);
@@ -179,8 +230,8 @@ export const deleteAiInstructionFile = (req, res) => {
 // ---------- Conversation memory (v5.6) ----------
 // Per-chat long memory: message count, first/last message date, last 10 messages.
 export const getAiMemory = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const msgs = (db.messages[t] || []).filter(m => m.chatId === chatId).sort((a, b) => new Date(a.time) - new Date(b.time));
   const last10 = msgs.slice(-10).map(m => ({ time: m.time, fromMe: !!m.fromMe, name: m.name || m.from, text: (m.text || '').slice(0, 300), type: m.type, ai: !!m.ai }));
   res.json({
@@ -247,9 +298,13 @@ export const testAi = async (req, res) => {
 // negotiations=has internal notes, urgent=due follow-up, completed/closed=status closed,
 // archives=archived or blocked. Counts are returned for the filter badges.
 export const getConversations = (req, res) => {
-  const t = tenantOf(req);
-  const all = [...list(db.conversations, t)];
-  const duePhones = new Set((db.followups[t] || []).filter(f => !f.done && new Date(f.date).getTime() <= Date.now()).map(f => f.contactPhone));
+  // v5.7: tenant=all merges every account's conversations, each row tagged
+  // with its tenantId (read-time merge only, never a data copy).
+  const tenants = isAll(req) ? knownTenants() : [tenantOf(req)];
+  const all = [];
+  for (const t of tenants) for (const c of (db.conversations[t] || [])) all.push({ ...c, tenantId: t });
+  const duePhones = new Set();
+  for (const t of tenants) for (const f of (db.followups[t] || []).filter(f => !f.done && new Date(f.date).getTime() <= Date.now())) duePhones.add(f.contactPhone);
   const isVisible = c => !c.archived && c.status !== 'blocked';
   const counts = {
     new: all.filter(c => isVisible(c) && (c.unread || 0) > 0).length,
@@ -279,16 +334,17 @@ export const getConversations = (req, res) => {
   }
   if (q) { const s = String(q).toLowerCase(); convs = convs.filter(c => (c.name || '').toLowerCase().includes(s) || (c.phone || '').includes(s) || (c.lastMessage || '').toLowerCase().includes(s)); }
   convs.sort((a, b) => (b.pinned - a.pinned) || (new Date(b.lastTime || 0) - new Date(a.lastTime || 0)));
-  // attach real presence where known (unknown otherwise — never fake)
-  const out = convs.map(c => ({ ...c, presence: svc.getPresence(t, c.chatId) }));
+  // attach real presence where known (unknown otherwise — never fake),
+  // looked up in the conversation's OWN account.
+  const out = convs.map(c => ({ ...c, presence: svc.getPresence(c.tenantId, c.chatId) }));
   res.json({ status: true, data: out, counts });
 };
 
 // Set conversation status (open / closed / blocked) and/or assign an agent.
 // "Move to Closed" and "Block" in the inbox use this.
 export const setConversationStatus = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
   if (!c) return res.status(404).json({ status: false, error: 'Conversation not found.' });
   const b = req.body || {};
@@ -319,31 +375,31 @@ export const deleteUpload = (req, res) => {
 };
 
 export const getConversationMessages = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const msgs = (db.messages[t] || []).filter(m => m.chatId === chatId).sort((a, b) => new Date(a.time) - new Date(b.time));
   res.json({ status: true, data: msgs });
 };
 
 export const markRead = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
   if (c) { c.unread = 0; persist('conversations'); }
   res.json({ status: true });
 };
 
 export const markUnread = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
   if (c) { c.unread = (c.unread || 0) + 1; persist('conversations'); }
   res.json({ status: true });
 };
 
 export const pinConversation = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
   if (!c) return res.status(404).json({ status: false, error: 'Conversation not found.' });
   c.pinned = req.body?.pinned !== undefined ? !!req.body.pinned : !c.pinned;
@@ -352,8 +408,8 @@ export const pinConversation = (req, res) => {
 };
 
 export const archiveConversation = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
   if (!c) return res.status(404).json({ status: false, error: 'Conversation not found.' });
   c.archived = req.body?.archived !== undefined ? !!req.body.archived : !c.archived;
@@ -362,8 +418,8 @@ export const archiveConversation = (req, res) => {
 };
 
 export const deleteConversation = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   db.conversations[t] = (db.conversations[t] || []).filter(x => x.chatId !== chatId);
   db.messages[t] = (db.messages[t] || []).filter(x => x.chatId !== chatId);
   persist('conversations'); persist('messages');
@@ -371,8 +427,8 @@ export const deleteConversation = (req, res) => {
 };
 
 export const addNote = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
   if (!c) return res.status(404).json({ status: false, error: 'Conversation not found.' });
   c.notes = c.notes || [];
@@ -383,8 +439,8 @@ export const addNote = (req, res) => {
 
 export const reactMessage = async (req, res) => {
   try {
-    const t = tenantOf(req);
     const chatId = decodeURIComponent(req.params.chatId);
+    const t = resolveChatTenant(req, chatId);
     const data = await svc.reactToMessage(t, chatId, req.body?.messageId, req.body?.emoji || '');
     res.json({ status: true, data });
   } catch (e) { res.status(400).json({ status: false, error: e.message }); }
@@ -392,20 +448,29 @@ export const reactMessage = async (req, res) => {
 
 export const forwardMessage = async (req, res) => {
   try {
-    const t = tenantOf(req);
+    // The message being forwarded lives in one account's store — find it.
+    let t = tenantOf(req);
+    const mid = req.body?.messageId;
+    if (t === 'all' || !(db.messages[t] || []).some(m => m.id === mid)) {
+      for (const tt of knownTenants()) {
+        if ((db.messages[tt] || []).some(m => m.id === mid)) { t = tt; break; }
+      }
+    }
     const data = await svc.forwardMessage(t, req.body?.messageId, req.body?.toChatId);
     res.json({ status: true, data });
   } catch (e) { res.status(400).json({ status: false, error: e.message }); }
 };
 
 export const getPresence = (req, res) => {
-  const t = tenantOf(req);
-  res.json({ status: true, data: svc.getPresence(t, decodeURIComponent(req.params.chatId)) });
+  const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
+  res.json({ status: true, data: svc.getPresence(t, chatId) });
 };
 
 export const getProfilePic = async (req, res) => {
-  const t = tenantOf(req);
-  const data = await svc.getProfilePic(t, req.query.chatId || '');
+  const chatId = req.query.chatId || '';
+  const t = resolveChatTenant(req, chatId);
+  const data = await svc.getProfilePic(t, chatId);
   res.json({ status: true, data });
 };
 
@@ -532,8 +597,8 @@ export const deleteStaff = (req, res) => {
   res.json({ status: true });
 };
 export const transferChat = (req, res) => {
-  const t = tenantOf(req);
   const chatId = decodeURIComponent(req.params.chatId);
+  const t = resolveChatTenant(req, chatId);
   const c = (db.conversations[t] || []).find(x => x.chatId === chatId);
   if (!c) return res.status(404).json({ status: false, error: 'Conversation not found.' });
   const from = c.agent || 'unassigned';
@@ -560,24 +625,28 @@ export const markNotificationsRead = (req, res) => {
 
 // ---------- Search ----------
 export const searchAll = (req, res) => {
-  const t = tenantOf(req);
+  // v5.7: tenant=all searches every account, each hit tagged with tenantId.
+  const tenants = isAll(req) ? knownTenants() : [tenantOf(req)];
   const q = String(req.query.q || '').toLowerCase();
   const { from, to, type } = req.query;
   if (!q && !from && !to) return res.json({ status: true, data: { contacts: [], messages: [], groups: [] } });
   const inRange = (d) => (!from || new Date(d) >= new Date(from)) && (!to || new Date(d) <= new Date(to));
-  const contacts = (db.contacts[t] || []).filter(c => (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q));
-  let messages = (db.messages[t] || []).filter(m => (!q || (m.text || '').toLowerCase().includes(q)) && inRange(m.time));
-  if (type) messages = messages.filter(m => m.type === type);
-  const groups = (db.groupsCache[t] || []).filter(g => (g.name || '').toLowerCase().includes(q));
+  const contacts = [], messages = [], groups = [];
+  for (const t of tenants) {
+    for (const c of (db.contacts[t] || []).filter(c => (c.name || '').toLowerCase().includes(q) || (c.phone || '').includes(q))) contacts.push({ ...c, tenantId: t });
+    let ms = (db.messages[t] || []).filter(m => (!q || (m.text || '').toLowerCase().includes(q)) && inRange(m.time));
+    if (type) ms = ms.filter(m => m.type === type);
+    for (const m of ms) messages.push({ ...m, tenantId: t });
+    for (const g of (db.groupsCache[t] || []).filter(g => (g.name || '').toLowerCase().includes(q))) groups.push({ ...g, tenantId: t });
+  }
+  messages.sort((a, b) => new Date(a.time) - new Date(b.time));
   res.json({ status: true, data: { contacts: contacts.slice(0, 50), messages: messages.slice(-50), groups } });
 };
 
 // ---------- Analytics (extended) ----------
-export const getPlatformAnalytics = (req, res) => {
-  const t = tenantOf(req);
+// Per-tenant numbers (single account). The accounts donut is global.
+function analyticsFor(t) {
   const base = svc.getAnalytics(t);
-  const accounts = svc.listSessions();
-  const connected = accounts.filter(a => a.status === 'CONNECTED').length;
   const convs = db.conversations[t] || [];
   const msgs = db.messages[t] || [];
   const incoming = msgs.filter(m => !m.fromMe).length;
@@ -594,31 +663,70 @@ export const getPlatformAnalytics = (req, res) => {
   const activityByDay = {};
   const cutoff = Date.now() - 90 * 24 * 60 * 60 * 1000;
   for (const m of msgs) {
-    const t = new Date(m.time || 0).getTime();
-    if (!t || t < cutoff) continue;
+    const tm = new Date(m.time || 0).getTime();
+    if (!tm || tm < cutoff) continue;
     const d = (m.time || '').slice(0, 10);
     if (!activityByDay[d]) activityByDay[d] = { date: d, incoming: 0, outgoing: 0 };
     if (m.fromMe) activityByDay[d].outgoing++;
     else activityByDay[d].incoming++;
   }
   const activitySeries = Object.values(activityByDay).sort((a, b) => a.date.localeCompare(b.date));
+  return {
+    ...base,
+    totalContacts: (db.contacts[t] || []).length,
+    totalGroups: (db.groupsCache[t] || []).length,
+    incoming, outgoing, unread,
+    scheduledPosts: camps.filter(c => c.status === 'scheduled').length,
+    successfulPosts: camps.filter(c => c.status === 'done').length,
+    failedPosts: camps.filter(c => c.status === 'failed').length,
+    onlineKnown: Object.values(db.presence[t] || {}).filter(p => p.presence === 'available').length,
+    series, weekSent: week, monthSent: month,
+    activitySeries,
+  };
+}
+
+export const getPlatformAnalytics = (req, res) => {
+  const accounts = svc.listSessions();
+  const connected = accounts.filter(a => a.status === 'CONNECTED').length;
   // Connection donut: online = CONNECTED, offline = DISCONNECTED, unknown = any other
   // live state (QR_READY / FAILED / INITIALIZING / CODE_READY / AUTHENTICATING).
   const unknown = accounts.filter(a => a.status !== 'CONNECTED' && a.status !== 'DISCONNECTED').length;
-  res.json({
-    status: true,
-    data: {
-      ...base,
-      accounts: { total: accounts.length, connected, disconnected: accounts.length - connected - unknown, unknown },
-      totalContacts: (db.contacts[t] || []).length,
-      totalGroups: (db.groupsCache[t] || []).length,
-      incoming, outgoing, unread,
-      scheduledPosts: camps.filter(c => c.status === 'scheduled').length,
-      successfulPosts: camps.filter(c => c.status === 'done').length,
-      failedPosts: camps.filter(c => c.status === 'failed').length,
-      onlineKnown: Object.values(db.presence[t] || {}).filter(p => p.presence === 'available').length,
-      series, weekSent: week, monthSent: month,
-      activitySeries,
-    },
-  });
+  const accountsBlock = { total: accounts.length, connected, disconnected: accounts.length - connected - unknown, unknown };
+  if (isAll(req)) {
+    // v5.7: sums across all accounts + a per-account breakdown.
+    const tenants = knownTenants();
+    const perAccount = tenants.map(t => ({ tenantId: t, label: accountLabel(t), ...analyticsFor(t) }));
+    const mergeByDate = (key) => {
+      const m = {};
+      for (const p of perAccount) for (const row of p[key] || []) {
+        if (!m[row.date]) m[row.date] = { date: row.date, sent: 0, failed: 0, incoming: 0, outgoing: 0 };
+        for (const k of ['sent', 'failed', 'incoming', 'outgoing']) if (row[k] != null) m[row.date][k] += row[k];
+      }
+      return Object.values(m).sort((a, b) => a.date.localeCompare(b.date));
+    };
+    const sum = (k) => perAccount.reduce((s, p) => s + (p[k] || 0), 0);
+    const aggLog = perAccount.flatMap(p => (p.log || []).map(l => ({ ...l, tenantId: p.tenantId })))
+      .sort((a, b) => new Date(b.time) - new Date(a.time)).slice(0, 200);
+    return res.json({
+      status: true,
+      data: {
+        tenant: 'all',
+        accounts: accountsBlock,
+        sent: sum('sent'), failed: sum('failed'),
+        byDay: Object.fromEntries(mergeByDate('series').map(r => [r.date, { sent: r.sent, failed: r.failed }])),
+        log: aggLog,
+        totalContacts: sum('totalContacts'), totalGroups: sum('totalGroups'),
+        incoming: sum('incoming'), outgoing: sum('outgoing'), unread: sum('unread'),
+        scheduledPosts: sum('scheduledPosts'), successfulPosts: sum('successfulPosts'), failedPosts: sum('failedPosts'),
+        onlineKnown: sum('onlineKnown'),
+        series: mergeByDate('series').map(r => ({ date: r.date, sent: r.sent, failed: r.failed })),
+        weekSent: sum('weekSent'), monthSent: sum('monthSent'),
+        activitySeries: mergeByDate('activitySeries').map(r => ({ date: r.date, incoming: r.incoming, outgoing: r.outgoing })),
+        perAccount,
+      },
+    });
+  }
+  const t = tenantOf(req);
+  const one = analyticsFor(t);
+  res.json({ status: true, data: { tenant: t, accounts: accountsBlock, ...one, perAccount: [{ tenantId: t, label: accountLabel(t), ...one }] } });
 };

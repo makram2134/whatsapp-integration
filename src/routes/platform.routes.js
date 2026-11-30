@@ -8,6 +8,9 @@ router.post('/upload', (req, res) => p.uploadMiddleware(req, res, (err) => {
   p.uploadFile(req, res);
 }));
 router.get('/groups-schedule', p.getGroupsSchedule);
+// Accounts (v5.7 multi-account)
+router.get('/accounts', p.getAccounts);
+router.post('/accounts', p.createAccount);
 // AI Chatbot (Gemini)
 router.get('/ai/models', p.getAiModels);
 router.post('/ai/probe', p.probeAiModel);

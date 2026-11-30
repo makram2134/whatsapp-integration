@@ -45,11 +45,64 @@ export const db = {
   // ---- v5.6 collections ----
   warmup: load('warmup', {}),          // {settings:{...}, state:{date, sentToday, sentThisHour, exchangesToday, nextExchangeAt, exchange, lastNote, log:[]}}
   disconnectLog: load('disconnectLog', {}), // tenant -> [{time}] — disconnect events (last 48h kept), used by Health
+  // ---- v5.7 multi-account registry ----
+  // Attached accounts, in the order they were added. 'main' + 'main2' are the
+  // original two; "Add account" appends main3, main4, ... here so the account
+  // switcher knows about an account even before it ever connects.
+  tenants: load('tenants', ['main', 'main2']),
 };
 
 export const persist = (name) => save(name, db[name]);
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+// ---- v5.7 multi-account registry ----
+// All attached account ids, in a stable display order: main, main2, main3...
+// (numeric), then any custom names alphabetically. Sources: the registry
+// itself, tenants that have any stored data, and saved session folders.
+export function knownTenants() {
+  const set = new Set(Array.isArray(db.tenants) ? db.tenants : ['main', 'main2']);
+  for (const map of [db.campaigns, db.conversations, db.messages, db.contacts, db.groupsCache, db.analytics]) {
+    for (const k of Object.keys(map || {})) set.add(k);
+  }
+  try {
+    const base = path.join(process.cwd(), '.wa_sessions');
+    if (fs.existsSync(base)) for (const d of fs.readdirSync(base)) {
+      if (d.startsWith('session_') && fs.existsSync(path.join(base, d, 'creds.json'))) set.add(d.replace(/^session_/, ''));
+    }
+  } catch {}
+  set.delete('all'); // 'all' is a view, never an account
+  const arr = [...set];
+  const rank = (t) => {
+    if (t === 'main') return 0;
+    const m = /^main(\d+)$/.exec(t);
+    return m ? Number(m[1]) : 1000;
+  };
+  arr.sort((a, b) => (rank(a) - rank(b)) || a.localeCompare(b));
+  return arr;
+}
+
+// "Account 1 — main", "Account 2 — main2", ... (index in knownTenants()).
+export function accountLabel(tenantId) {
+  const idx = knownTenants().indexOf(tenantId);
+  return idx >= 0 ? `Account ${idx + 1} — ${tenantId}` : tenantId;
+}
+
+export function ensureTenant(id) {
+  const clean = String(id || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!clean || clean === 'all') return null;
+  if (!Array.isArray(db.tenants)) db.tenants = ['main', 'main2'];
+  if (!db.tenants.includes(clean)) { db.tenants.push(clean); persist('tenants'); }
+  return clean;
+}
+
+// Next free "mainN" id: main3, then main4, ... (never reuses an existing one).
+export function nextTenantId() {
+  const known = new Set(knownTenants());
+  let n = 3;
+  while (known.has('main' + n)) n++;
+  return 'main' + n;
+}
 
 export function tenantList(map, tenant) {
   if (!map[tenant]) map[tenant] = [];
