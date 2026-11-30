@@ -4,7 +4,7 @@
 // real contact. Hard daily cap, per-hour cap, random gaps always on, and the
 // runner auto-pauses when either account's health is Weak/Critical.
 import { db, persist, uid, logActivity } from './store.js';
-import { sessions, sendMessage, getStatus } from './whatsapp.service.js';
+import { sessions, sendMessage, getStatus, effectiveTextareaFor } from './whatsapp.service.js';
 import { healthIsBad } from './health.service.js';
 import * as gemini from './gemini.service.js';
 
@@ -215,7 +215,7 @@ async function buildOpener(fromTenant) {
       const topic = pick(FOLLOWUP_TOPICS);
       const reply = await gemini.generateReply(
         ai.model,
-        gemini.getEffectiveInstructions(ai.instructions || ''),
+        gemini.getEffectiveInstructions(effectiveTextareaFor(fromTenant)),
         [],
         `Start a friendly casual chat with a friend about: ${topic}. One short natural message only, in Roman Urdu, like a real person texting. No greeting repeated from before, be fresh and varied.`
       );

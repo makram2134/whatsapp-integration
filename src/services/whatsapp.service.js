@@ -379,6 +379,17 @@ export const initializeSession = async (tenantId, forceNew = false) => {
 // in a warm-up chat the bots only reply while the exchange has turns left.
 const lastAiReplyByChat = new Map(); // tenantId -> Map(chatId -> last reply text)
 
+// ---- v5.8: effective instruction text for an account ----
+// Shared mode (default): one shared text applies to ALL accounts.
+// Custom mode: each account keeps its own aiSettings[t].instructions
+// (a different business per account). The fixed .txt file is prepended
+// on top in BOTH modes by gemini.getEffectiveInstructions().
+export function effectiveTextareaFor(tenantId) {
+  const cfg = db.aiConfig || {};
+  if (cfg.instrMode === 'custom') return (db.aiSettings[cleanTenantId(tenantId)]?.instructions || '');
+  return cfg.sharedInstructions || '';
+}
+
 async function runAiReply(tenantId, sock, m, entry) {
   const id = cleanTenantId(tenantId);
   const ai = db.aiSettings[id];
@@ -411,7 +422,7 @@ async function runAiReply(tenantId, sock, m, entry) {
       .map(x => ({ fromMe: !!x.fromMe, text: x.text || '', time: x.time || null, name: x.fromMe ? '' : (x.name || '') }));
     const prevMap = lastAiReplyByChat.get(id) || new Map();
     lastAiReplyByChat.set(id, prevMap);
-    const reply = await gemini.generateReply(model, gemini.getEffectiveInstructions(ai.instructions || ''), history, entry.text, { previousReply: prevMap.get(chatId) || '' });
+    const reply = await gemini.generateReply(model, gemini.getEffectiveInstructions(effectiveTextareaFor(id)), history, entry.text, { previousReply: prevMap.get(chatId) || '' });
     const res = await sendToChat(sock, id, chatId, reply);
     prevMap.set(chatId, reply.trim());
     const out = {

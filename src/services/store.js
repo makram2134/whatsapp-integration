@@ -50,6 +50,13 @@ export const db = {
   // original two; "Add account" appends main3, main4, ... here so the account
   // switcher knows about an account even before it ever connects.
   tenants: load('tenants', ['main', 'main2']),
+  // ---- v5.8 collections ----
+  // Instructions mode: 'shared' (one instruction text for ALL accounts) or
+  // 'custom' (each account keeps its own aiSettings[t].instructions — a
+  // different business per account). The two texts are stored SEPARATELY
+  // so switching modes never wipes the other one.
+  aiConfig: load('aiConfig', { instrMode: 'shared', sharedInstructions: '' }),
+  groupCreator: load('groupCreator', { jobs: [] }), // v5.8: {jobs:[{id, tenantId, nameMode, pattern, count, members, windowMinutes, status, items:[{name, createAt, status, groupJid, inviteLink, error}]}]}
 };
 
 export const persist = (name) => save(name, db[name]);

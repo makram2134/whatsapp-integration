@@ -6,6 +6,7 @@ import * as svc from '../services/whatsapp.service.js';
 import { cleanPhone } from '../services/whatsapp.helpers.js';
 import { computeHealth, healthRecommendation } from '../services/health.service.js';
 import * as warmup from '../services/warmup.service.js';
+import * as gc from '../services/groupcreator.service.js';
 
 // ---- File upload (gallery / file picker) ----
 // Accepts image/*, video/*, audio/*, PDF and common docs, max 25 MB.
@@ -247,12 +248,25 @@ export const getAiMemory = (req, res) => {
 
 export const getAiSettings = (req, res) => {
   const t = tenantOf(req);
-  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), instructionFile: gemini.getInstructionFileMeta(), ...(db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false }) } });
+  const cfg = db.aiConfig || {};
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), instructionFile: gemini.getInstructionFileMeta(), instrMode: cfg.instrMode || 'shared', sharedInstructions: cfg.sharedInstructions || '', ...(db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false }) } });
 };
 
 export const setAiSettings = (req, res) => {
   const t = tenantOf(req);
   const b = req.body || {};
+  // v5.8: Instructions mode + shared text. Shared and per-account texts are
+  // stored SEPARATELY, so switching modes never wipes the other one.
+  if (b.instrMode === 'shared' || b.instrMode === 'custom') {
+    if (!db.aiConfig) db.aiConfig = { instrMode: 'shared', sharedInstructions: '' };
+    db.aiConfig.instrMode = b.instrMode;
+    persist('aiConfig');
+  }
+  if (b.sharedInstructions !== undefined) {
+    if (!db.aiConfig) db.aiConfig = { instrMode: 'shared', sharedInstructions: '' };
+    db.aiConfig.sharedInstructions = String(b.sharedInstructions || '').slice(0, 4000);
+    persist('aiConfig');
+  }
   // v5.7.1: MERGE, don't replace — a per-account toggle POSTs only
   // {enabled} and must never wipe that account's model/instructions.
   const cur = db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false };
@@ -263,7 +277,8 @@ export const setAiSettings = (req, res) => {
     replyToGroups: b.replyToGroups !== undefined ? b.replyToGroups === true : cur.replyToGroups,
   };
   persist('aiSettings');
-  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), ...db.aiSettings[t] } });
+  const cfg = db.aiConfig || {};
+  res.json({ status: true, data: { configured: gemini.geminiConfigured(), source: gemini.keySource(), instrMode: cfg.instrMode || 'shared', sharedInstructions: cfg.sharedInstructions || '', ...db.aiSettings[t] } });
 };
 
 // ---------- Per-account AI status + copy (v5.7.1) ----------
@@ -278,12 +293,19 @@ export const getAiAccountsStatus = (req, res) => {
   const accounts = knownTenants().map((t, i) => {
     const s = byId[t] || { tenantId: t, status: 'DISCONNECTED', phoneNumber: null };
     const ai = db.aiSettings[t] || { enabled: false, model: '', instructions: '', replyToGroups: false };
+    // v5.8: effective instructions — Shared mode mein shared text, Custom
+    // mode mein us account ki apni instructions.
+    const cfg = db.aiConfig || {};
+    const instrMode = cfg.instrMode || 'shared';
+    const sharedLength = (cfg.sharedInstructions || '').length;
+    const effectiveLength = instrMode === 'custom' ? (ai.instructions || '').length : sharedLength;
     return {
       tenantId: t, label: accountLabel(t), accountNo: i + 1,
       status: s.status, phoneNumber: s.phoneNumber, connected: s.status === 'CONNECTED',
       enabled: !!ai.enabled, model: ai.model || '', replyToGroups: !!ai.replyToGroups,
       instructionsSaved: !!(ai.instructions || '').trim(),
       instructionsLength: (ai.instructions || '').length,
+      instrMode, sharedLength, effectiveSaved: effectiveLength > 0, effectiveLength,
       configured: gemini.geminiConfigured(),
     };
   });
@@ -327,7 +349,7 @@ export const testAi = async (req, res) => {
   const s = db.aiSettings[t] || {};
   const instructions = req.body?.instructions !== undefined
     ? gemini.getEffectiveInstructions(String(req.body.instructions))
-    : gemini.getEffectiveInstructions(s.instructions || '');
+    : gemini.getEffectiveInstructions(svc.effectiveTextareaFor(t));
   const message = String(req.body?.message || '').slice(0, 2000);
   if (!gemini.geminiConfigured()) return res.status(400).json({ status: false, error: 'Gemini API key is not set — paste it in the AI Chatbot card first.' });
   if (!message) return res.status(400).json({ status: false, error: 'Type a customer message to test.' });
@@ -343,6 +365,45 @@ export const testAi = async (req, res) => {
     res.json({ status: true, data: { model, reply, autoSelected } });
   } catch (e) {
     res.status(400).json({ status: false, error: e.message || 'Gemini failed.' });
+  }
+};
+
+// ---------- Group Creator (v5.8) ----------
+// POST /group-creator {tenantId, count, members[], nameMode, pattern, names[], windowMinutes}
+// All validation lives in the service and returns honest 400s — e.g.
+// account not connected, count out of range, window too short for the count.
+export const createGroupCreatorJob = async (req, res) => {
+  const b = req.body || {};
+  const members = Array.isArray(b.members) ? b.members : String(b.members || '').split(/[,\n;]+/).map(s => s.trim()).filter(Boolean);
+  const names = Array.isArray(b.names) ? b.names : String(b.names || '').split('\n').map(s => s.trim()).filter(Boolean);
+  try {
+    const job = await gc.createGroupCreatorJob({
+      tenantId: b.tenantId || tenantOf(req),
+      count: b.count, members, nameMode: b.nameMode, pattern: b.pattern, names, windowMinutes: b.windowMinutes,
+    });
+    res.json({ status: true, data: job });
+  } catch (e) {
+    res.status(400).json({ status: false, error: e.message || 'Group Creator run start nahi hua.' });
+  }
+};
+
+export const listGroupCreatorJobs = (req, res) => {
+  const t = isAll(req) ? 'all' : tenantOf(req);
+  res.json({ status: true, data: gc.listGroupCreatorJobs(t) });
+};
+
+export const getGroupCreatorJob = (req, res) => {
+  const job = gc.getGroupCreatorJob(String(req.params.id || ''));
+  if (!job) return res.status(404).json({ status: false, error: 'Run nahi mila.' });
+  res.json({ status: true, data: job });
+};
+
+export const cancelGroupCreatorJob = (req, res) => {
+  try {
+    const job = gc.cancelGroupCreatorJob(String(req.params.id || ''));
+    res.json({ status: true, data: job });
+  } catch (e) {
+    res.status(400).json({ status: false, error: e.message || 'Cancel nahi hua.' });
   }
 };
 

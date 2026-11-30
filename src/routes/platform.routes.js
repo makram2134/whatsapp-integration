@@ -28,6 +28,11 @@ router.post('/ai/settings', p.setAiSettings);
 router.get('/ai/accounts-status', p.getAiAccountsStatus);
 router.post('/ai/copy', p.copyAiSettings);
 router.post('/ai/test', p.testAi);
+// Group Creator (v5.8)
+router.post('/group-creator', p.createGroupCreatorJob);
+router.get('/group-creator', p.listGroupCreatorJobs);
+router.get('/group-creator/:id', p.getGroupCreatorJob);
+router.post('/group-creator/:id/cancel', p.cancelGroupCreatorJob);
 // Health + Warm-Up (v5.6)
 router.get('/health', p.getHealth);
 router.get('/warmup', p.getWarmup);

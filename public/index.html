@@ -238,6 +238,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <a data-sec="contacts"><span class="t">👥 Contacts</span></a>
 <a data-sec="groups"><span class="t">👥 Groups</span></a>
 <a data-sec="groupmgmt"><span class="t">🗂️ Group Management</span></a>
+<a data-sec="groupcreator"><span class="t">👥 Group Creator</span></a>
 <a data-sec="createpost"><span class="t">✍️ Create Post</span></a>
 <a data-sec="autosend"><span class="t">🚀 One-Click Auto Sender</span></a>
 <a data-sec="scheduler"><span class="t">⏰ Post Scheduler</span></a>
@@ -462,6 +463,44 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 </div>
 </section>
 
+<!-- GROUP CREATOR (v5.8) -->
+<section id="sec-groupcreator" class="hidden">
+<h1>👥 Group Creator</h1>
+<p class="muted" id="gcAccountNote"></p>
+<div class="card">
+<h3 style="margin-top:0">Naye groups banayein — random time par, anti-ban</h3>
+<p class="muted">Groups ek saath nahi banenge — time window mein random gap ke saath ek-ek karke banenge, taaki account aur ID safe rahe. Diye gaye number(s) ko har group mein add karke <b>ADMIN</b> bana diya jayega; aap (jis account se bana rahe hain) khud bhi admin rahenge.</p>
+<div class="row"><label class="muted">Account</label><select id="gcAccount"></select></div>
+<div class="row"><label class="muted">Kitne groups?</label><input id="gcCount" type="number" min="1" max="10" value="5" style="width:80px">
+<button class="secondary" onclick="document.getElementById('gcCount').value=5">5</button>
+<button class="secondary" onclick="document.getElementById('gcCount').value=6">6</button>
+<button class="secondary" onclick="document.getElementById('gcCount').value=7">7</button>
+<span class="muted">Max 10 per run</span></div>
+<label class="muted">Member number(s) — add karke ADMIN banana hai (comma ya line se alag karein)</label>
+<textarea id="gcMembers" rows="2" placeholder="e.g. 03176182553, 03001234567"></textarea>
+<h3>Group ke naam</h3>
+<div class="row" style="align-items:center;gap:14px;flex-wrap:wrap">
+<label><input type="radio" name="gcNameMode" value="gemini" checked onchange="renderGcNameMode()"> 🤖 Gemini se banwayein</label>
+<label><input type="radio" name="gcNameMode" value="pattern" onchange="renderGcNameMode()"> Custom pattern</label>
+<label><input type="radio" name="gcNameMode" value="manual" onchange="renderGcNameMode()"> Manual list</label>
+</div>
+<p class="muted" id="gcNameHint">Gemini is account ki instructions/business ke hisaab se alag-alag natural naam banayega. (Gemini key set honi chahiye.)</p>
+<div id="gcPatternWrap" class="hidden"><input id="gcPattern" placeholder="Pattern, e.g. AH Vision Group {n}" value="AH Vision Group {n}"><p class="muted" style="font-size:12px">{n} ki jagah 1, 2, 3… aayega. Naam max 25 characters.</p></div>
+<div id="gcManualWrap" class="hidden"><textarea id="gcNames" rows="4" placeholder="Ek naam per line — jitne groups, utne naam"></textarea></div>
+<h3>Time window — is time mein random spread hoga</h3>
+<div class="row" style="align-items:center;gap:14px;flex-wrap:wrap">
+<label><input type="radio" name="gcWindow" value="30" checked> 30 minutes</label>
+<label><input type="radio" name="gcWindow" value="60"> 1 hour</label>
+<label><input type="radio" name="gcWindow" value="120"> 2 hours</label>
+<label><input type="radio" name="gcWindow" value="custom"> Custom: <input id="gcWindowCustom" type="number" min="10" max="720" value="60" style="width:70px"> min</label>
+</div>
+<p class="muted" style="font-size:12px">Har group ke beech average ~2 minute ka gap lazmi hai (anti-ban) — window chhota ho to run reject ho jayega aur sahi minimum bataya jayega. Account disconnect ho ya health Weak ho to baaki groups pending rahenge aur dobara connect hone par re-spread honge — kabhi ek saath burst mein nahi banenge.</p>
+<button onclick="startGroupCreator()">🚀 Groups banana shuru karein</button> <span id="gcResult" class="muted"></span>
+<div id="gcActive"></div>
+</div>
+<div class="card"><h3 style="margin-top:0">Pehle wale runs (history)</h3><div id="gcHistory"><p class="muted">Loading…</p></div></div>
+</section>
+
 <!-- USER MANAGEMENT -->
 <section id="sec-users" class="hidden">
 <h1>User Management</h1>
@@ -676,7 +715,13 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <h3>Model — green dot = working, red = not working</h3>
 <p class="muted">Models Google se auto-fetch hote hain aur har ek ko test karke green/red dot lagta hai. Apni marzi se koi bhi model select karein.</p>
 <div id="aiModels"><p class="muted">Loading models...</p></div>
-<h3>Instructions — bot ko batayein customers se kya kehna hai</h3>
+<h3>Instructions mode — Shared ya Custom per account?</h3>
+<div class="row" style="align-items:center;gap:14px;flex-wrap:wrap">
+<label><input type="radio" name="aiInstrMode" value="shared" checked onchange="setInstrMode('shared')"> Shared — ek hi instructions saare accounts par</label>
+<label><input type="radio" name="aiInstrMode" value="custom" onchange="setInstrMode('custom')"> Custom per account — har account ki apni instructions (alag business)</label>
+</div>
+<p class="muted" id="instrModeNote" style="font-size:12px"></p>
+<h3 id="aiInstrLabel">Instructions — bot ko batayein customers se kya kehna hai</h3>
 <textarea id="aiInstructions" rows="4" placeholder="Example: You are the support agent of AH Vision Store. Reply politely in Roman Urdu. Share prices only from our store. If you don't know something, say 'Admin se confirm karke batata hun' — never invent prices."></textarea>
 <h3>Fixed instruction file (.txt) — optional, hamesha ke liye safe</h3>
 <p class="muted">Apni instructions ek .txt file mein likh kar attach karein — ye file server par fixed rahegi, textarea se kabhi overwrite nahi hogi. AI pehle file padhega, phir upar wali instructions. File hatane ke liye Remove dabayein.</p>
@@ -693,6 +738,7 @@ button.square-send{background:var(--green);color:#fff;font-size:20px;padding:10p
 <button class="secondary" onclick="saveAiSettings()">Save AI settings</button> <span id="aiResult" class="muted"></span>
 <h3>🤖 AI per account — har number ki alag setting</h3>
 <p class="muted">Har account ka AI alag ON/OFF hota hai — ek number ka bot ON ho aur doosre ka OFF, to sirf ON wala reply dega. Toggle dabate hi <b>sirf us account</b> ki setting save hoti hai, doosre account ki nahi badalti.</p>
+<p class="muted" id="aiModePanelNote" style="font-size:12px"></p>
 <div id="aiAccountsPanel"><p class="muted">Loading…</p></div>
 <p><button class="secondary" onclick="copyAiToAll()">📋 Copy these settings to ALL accounts</button> <span id="aiCopyResult" class="muted"></span></p>
 <h3>Test the bot (WhatsApp ke baghair)</h3>
@@ -836,6 +882,7 @@ function showSection(name){
   if(name==='automations'){ loadAutomation(); loadChatbot(); loadAutoReply(); loadFollowups(); loadAi(); }
   if(name==='crm') loadCRM();
   if(name==='groupmgmt') loadGroupMgmt();
+  if(name==='groupcreator') loadGroupCreator();
   if(name==='users') loadUsers();
   if(name==='team'){ loadStaff(); loadTeamChats(); loadActivity(); }
   if(name==='notifications') loadNotifications();
@@ -1906,12 +1953,39 @@ let aiSelectedModel='';
 // Last saved AI settings from the server. Toggles and model selection
 // update this cache and POST it immediately, so a later Save (instructions
 // text) can never wipe the model or the ON/OFF state.
+// v5.8: instructions mode — 'shared' (one text for ALL accounts) or
+// 'custom' (each account's own aiSettings[t].instructions). The two texts
+// live separately on the server, so switching modes never wipes either one.
+let aiInstrMode='shared';
+let aiSharedInstructions='';
 let aiSettingsCache={enabled:false,model:'',instructions:'',replyToGroups:false};
+function renderInstrMode(){
+  document.querySelectorAll('input[name="aiInstrMode"]').forEach(r=>{ r.checked = r.value===aiInstrMode; });
+  const shared = aiInstrMode==='shared';
+  const lab=document.getElementById('aiInstrLabel');
+  if(lab) lab.textContent = shared ? 'Shared instructions — saare accounts par lagengi' : ('Instructions — '+accountLabelOf(apiTenant())+' (sirf is account ki, alag business)');
+  const note=document.getElementById('instrModeNote');
+  if(note) note.textContent = shared
+    ? 'Shared mode: ye instructions saare accounts par lagti hain. Custom mode par jayein to har account ki apni (pehle se save ki hui) instructions wapas mil jayengi — kuch wipe nahi hota.'
+    : 'Custom mode: ye instructions SIRF '+accountLabelOf(apiTenant())+' par lagti hain — doosre account ki apni alag instructions ho sakti hain (alag business). Shared text safe hai, Shared mode par wapas mil jayega.';
+  const ta=document.getElementById('aiInstructions');
+  if(ta) ta.value = shared ? aiSharedInstructions : aiSettingsCache.instructions;
+}
+async function setInstrMode(mode){
+  aiInstrMode=mode;
+  // Mode turant save karein — dono texts server par alag-alag hain,
+  // is liye switch karne se kuch wipe nahi hota.
+  const r=await plat('/ai/settings',{instrMode:mode});
+  if(r.status){ showToast(mode==='shared'?'Shared mode ✓ — ab ek hi instructions saare accounts par lagengi':'Custom mode ✓ — ab har account ki apni instructions','ok'); loadAi(); }
+  else { showToast('Mode save nahi hua: '+r.error,'err'); loadAi(); }
+}
 async function loadAi(){
   const s=await plat('/ai/settings'); const d=s.data||{};
   aiSettingsCache={enabled:!!d.enabled,model:d.model||'',instructions:d.instructions||'',replyToGroups:!!d.replyToGroups};
+  aiInstrMode=d.instrMode||'shared';
+  aiSharedInstructions=d.sharedInstructions||'';
   setToggle(document.getElementById('aiEnabled'),aiSettingsCache.enabled);
-  document.getElementById('aiInstructions').value=aiSettingsCache.instructions;
+  renderInstrMode();
   setToggle(document.getElementById('aiGroups'),aiSettingsCache.replyToGroups);
   aiSelectedModel=aiSettingsCache.model;
   updateAiStatusLine(aiSettingsCache);
@@ -2005,10 +2079,14 @@ async function testAllAiModels(){
 // POST the cached AI settings (merged with the current instructions box).
 // Returns the raw response; on success the cache is refreshed from the
 // server so the status line always shows the SAVED state.
+// v5.8: Shared mode mein textarea shared text hai (sharedInstructions),
+// Custom mode mein us account ki apni instructions.
 async function postAiSettings(){
-  const body={enabled:aiSettingsCache.enabled,model:aiSettingsCache.model,instructions:document.getElementById('aiInstructions').value,replyToGroups:aiSettingsCache.replyToGroups};
+  const body={enabled:aiSettingsCache.enabled,model:aiSettingsCache.model,replyToGroups:aiSettingsCache.replyToGroups,instrMode:aiInstrMode};
+  if(aiInstrMode==='shared'){ body.sharedInstructions=document.getElementById('aiInstructions').value; aiSharedInstructions=body.sharedInstructions; }
+  else { body.instructions=document.getElementById('aiInstructions').value; }
   const r=await plat('/ai/settings',body);
-  if(r.status){ aiSettingsCache={enabled:!!r.data.enabled,model:r.data.model||'',instructions:r.data.instructions||'',replyToGroups:!!r.data.replyToGroups}; aiSelectedModel=aiSettingsCache.model; }
+  if(r.status){ aiSettingsCache={enabled:!!r.data.enabled,model:r.data.model||'',instructions:r.data.instructions||'',replyToGroups:!!r.data.replyToGroups}; aiSelectedModel=aiSettingsCache.model; if(r.data.sharedInstructions!==undefined) aiSharedInstructions=r.data.sharedInstructions||''; if(r.data.instrMode) aiInstrMode=r.data.instrMode; }
   return r;
 }
 function updateAiStatusLine(d){
@@ -2025,13 +2103,24 @@ async function loadAiAccountsPanel(){
   if(!list.length){ el.innerHTML='<p class="muted">No accounts yet.</p>'; return; }
   el.innerHTML=list.map(a=>{
     const dot=a.connected?'🟢':(a.status&&a.status!=='DISCONNECTED'?'🟡':'⚪');
-    const instr=a.instructionsSaved?('Saved • '+a.instructionsLength+' chars'):('<span style="color:#b45309"><b>Empty</b> — instructions nahi hain</span>');
+    // v5.8: effective instructions — Shared mode mein shared text sab par,
+    // Custom mode mein har account ki apni.
+    const instr=a.instrMode==='custom'
+      ? (a.instructionsSaved?('Custom • Saved • '+a.instructionsLength+' chars'):('<span style="color:#b45309"><b>Empty</b> — is account ki instructions nahi hain</span>'))
+      : ('Shared • '+(a.effectiveLength||0)+' chars');
     const others=list.filter(x=>x.tenantId!==a.tenantId);
     const copySel=others.length?'<select id="copyFrom-'+a.tenantId+'">'+others.map(x=>'<option value="'+x.tenantId+'">Copy from '+x.label+'</option>').join('')+'</select> <button class="secondary" onclick="copyAiFrom(\''+a.tenantId+'\')">Copy</button>':'';
     return '<div class="hist"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px"><b>'+dot+' '+a.label+(a.phoneNumber?' ('+a.phoneNumber+')':'')+'</b> <span class="muted">'+a.status+'</span> <button type="button" class="toggle'+(a.enabled?' on':'')+'" role="switch" aria-checked="'+(a.enabled?'true':'false')+'" onclick="toggleAiForAccount(\''+a.tenantId+'\',this)"><span class="knob"></span><span class="tlabel">'+(a.enabled?'ON':'OFF')+'</span></button></div>'+
     '<div class="muted" style="font-size:12px">Model: '+(a.model||'none')+' • Instructions: '+instr+' • Groups AI: '+(a.replyToGroups?'ON':'OFF')+(a.connected?'':' • <span style="color:#991b1b">Disconnected — bot reply nahi dega</span>')+'</div>'+
     (copySel?'<div style="margin-top:6px">'+copySel+'</div>':'')+'</div>';
   }).join('');
+  const modeNote=document.getElementById('aiModePanelNote');
+  if(modeNote){
+    const m=list[0]?.instrMode || aiInstrMode;
+    modeNote.textContent = m==='custom'
+      ? 'Mode: Custom per account — har account AI ko apni instructions se reply deta hai (alag business). Shared text safe hai.'
+      : 'Mode: Shared — ek hi instructions saare accounts par lagti hain. Custom mode se har account ki apni instructions rakh sakte hain.';
+  }
   refreshTopChatbotToggle();
   renderAiScope();
 }
@@ -2199,16 +2288,25 @@ async function saveAiSettings(){
   const mode=aiScopeMode();
   let targets=aiScopeTargets();
   if(mode==='selected' && !targets.length){ showToast('Koi account select nahi — kam se kam ek account tick karein.','err'); return; }
-  aiSettingsCache.instructions=document.getElementById('aiInstructions').value;
+  // v5.8: Shared mode mein textarea shared text hai, Custom mein is account ki.
+  const sharedMode=aiInstrMode==='shared';
+  if(sharedMode) aiSharedInstructions=document.getElementById('aiInstructions').value;
+  else aiSettingsCache.instructions=document.getElementById('aiInstructions').value;
   const r=await postAiSettings();
   if(!r.status){ showToast('Error: '+r.error,'err'); return; }
   updateAiStatusLine(r.data);
   const src=apiTenant();
-  const savedBody={enabled:!!r.data.enabled,model:r.data.model||'',instructions:r.data.instructions||'',replyToGroups:!!r.data.replyToGroups};
+  // Shared mode: instructions global hain — fan-out mein sirf enabled /
+  // model / groups copy karein, warna /ai/copy doosre accounts ki custom
+  // instructions overwrite kar dega. Custom mode: purana behaviour.
+  const savedBody={enabled:!!r.data.enabled,model:r.data.model||'',replyToGroups:!!r.data.replyToGroups};
+  if(!sharedMode) savedBody.instructions=r.data.instructions||'';
   const updated=[src];
   if(mode==='all'){
     const others=aiAccountsCache.filter(a=>a.tenantId!==src);
-    if(others.length){
+    if(sharedMode){
+      for(const a of others){ const rr=await platT(a.tenantId,'/ai/settings',savedBody); if(rr.status) updated.push(a.tenantId); else showToast(accountLabelOf(a.tenantId)+' par save nahi hua: '+rr.error,'err'); }
+    } else if(others.length){
       const cp=await plat('/ai/copy',{sourceTenant:src,targetTenant:'all'});
       if(cp.status) updated.push(...(cp.data.targets||[]));
       else { showToast('Is account par save ho gaya, baaki accounts par copy nahi hua: '+cp.error,'err'); }
@@ -2291,6 +2389,107 @@ async function loadAnalytics(){
 async function loadSettings(){ const r=await crm('/settings'); if(r.data){ document.getElementById('gapMin').value=r.data.gapMin; document.getElementById('gapMax').value=r.data.gapMax; } }
 async function saveSettings(){ const r=await crm('/settings',{gapMin:+document.getElementById('gapMin').value,gapMax:+document.getElementById('gapMax').value}); document.getElementById('gapResult').textContent=r.status?('Saved ✓ — random gap '+r.data.gapMin+'–'+r.data.gapMax+' sec'):('Error: '+r.error); }
 // init — pehle accounts load karein (switcher + settingsTenant), phir baaki data.
+// ---- Group Creator (v5.8) ----
+let gcActiveJobId=null, gcPollTimer=null;
+function gcNameMode(){ const r=document.querySelector('input[name="gcNameMode"]:checked'); return r?r.value:'gemini'; }
+function gcWindowMinutes(){
+  const r=document.querySelector('input[name="gcWindow"]:checked');
+  if(!r) return 60;
+  if(r.value==='custom'){ const v=parseInt(document.getElementById('gcWindowCustom').value,10); return isNaN(v)?60:v; }
+  return parseInt(r.value,10);
+}
+function renderGcNameMode(){
+  const m=gcNameMode();
+  document.getElementById('gcPatternWrap').classList.toggle('hidden', m!=='pattern');
+  document.getElementById('gcManualWrap').classList.toggle('hidden', m!=='manual');
+  const h=document.getElementById('gcNameHint');
+  if(h) h.textContent = m==='gemini' ? 'Gemini is account ki instructions/business ke hisaab se alag-alag natural naam banayega. (Gemini key set honi chahiye.)'
+    : m==='pattern' ? 'Pattern se naam banenge — {n} ki jagah 1, 2, 3… aayega.'
+    : 'Ek naam per line likhein — jitne groups, utne naam (max 25 characters har naam).';
+}
+function gcSelectedAccount(){
+  const sel=document.getElementById('gcAccount');
+  return sel?sel.value:(tenant==='all'?settingsTenant:tenant);
+}
+async function loadGroupCreator(){
+  const sel=document.getElementById('gcAccount');
+  if(sel){
+    const cur=sel.value;
+    const list=accountsCache.length?accountsCache:[{tenantId:'main',label:'Account 1 — main',status:'DISCONNECTED',phoneNumber:null,connected:false}];
+    sel.innerHTML=list.map(a=>'<option value="'+a.tenantId+'">'+a.label+(a.phoneNumber?' ('+a.phoneNumber+')':'')+' — '+a.status+'</option>').join('');
+    const def=tenant==='all'?settingsTenant:tenant;
+    sel.value=list.some(a=>a.tenantId===cur)?cur:(list.some(a=>a.tenantId===def)?def:list[0].tenantId);
+  }
+  const acc=gcSelectedAccount();
+  const note=document.getElementById('gcAccountNote');
+  if(note){ const a=accountsCache.find(x=>x.tenantId===acc); note.innerHTML='Groups <b>'+accountLabelOf(acc)+'</b>'+(a?.phoneNumber?' ('+a.phoneNumber+')':'')+' se banenge. Doosri profile par switch karne ke liye upar se account badlein ya yahan dropdown se chunein.'; }
+  renderGcNameMode();
+  await loadGcJobs();
+  if(gcActiveJobId) pollGcJob();
+}
+async function loadGcJobs(){
+  const acc=gcSelectedAccount();
+  const r=await platT(acc,'/group-creator');
+  const list=(r.data||[]);
+  const el=document.getElementById('gcHistory'); if(!el) return;
+  if(!list.length){ el.innerHTML='<p class="muted">Abhi tak koi Group Creator run nahi — pehla run upar se shuru karein.</p>'; return; }
+  el.innerHTML=list.map(j=>{
+    const done=j.items.filter(i=>i.status==='created').length, failed=j.items.filter(i=>i.status==='failed').length, pend=j.items.filter(i=>i.status==='pending').length;
+    return '<div class="hist"><b>'+j.count+' groups</b> — '+accountLabelOf(j.tenantId)+' • '+j.status+' • ✓ '+done+' • ✗ '+failed+' • ⏰ '+pend+' pending • '+j.windowMinutes+' min window • '+new Date(j.createdAt).toLocaleString()+' <button class="secondary" onclick="viewGcJob(\''+j.id+'\')">View</button></div>';
+  }).join('');
+}
+async function startGroupCreator(){
+  const acc=gcSelectedAccount();
+  const count=parseInt(document.getElementById('gcCount').value,10);
+  const members=document.getElementById('gcMembers').value.split(/[,\n;]+/).map(s=>s.trim()).filter(Boolean);
+  const nameMode=gcNameMode();
+  const pattern=document.getElementById('gcPattern').value;
+  const names=document.getElementById('gcNames').value.split('\n').map(s=>s.trim()).filter(Boolean);
+  const windowMinutes=gcWindowMinutes();
+  const resEl=document.getElementById('gcResult');
+  resEl.textContent='Starting... (Gemini naam bana raha ho to thoda waqt lagega)';
+  const r=await platT(acc,'/group-creator',{tenantId:acc,count,members,nameMode,pattern,names,windowMinutes});
+  if(!r.status){ resEl.textContent='❌ '+r.error; showToast(r.error,'err'); return; }
+  resEl.textContent='✅ Run shuru — groups random time par banenge.';
+  showToast('Group Creator run shuru ✓ — '+r.data.count+' groups, '+r.data.windowMinutes+' min window','ok');
+  gcActiveJobId=r.data.id;
+  renderGcJob(r.data);
+  loadGcJobs();
+  pollGcJob();
+}
+function renderGcJob(j){
+  const el=document.getElementById('gcActive'); if(!el) return;
+  const done=j.items.filter(i=>i.status==='created').length, failed=j.items.filter(i=>i.status==='failed').length, pend=j.items.filter(i=>i.status==='pending').length;
+  const rows=j.items.map(it=>{
+    const st=it.status==='created'?'✅ Created':it.status==='failed'?'❌ Failed':it.status==='cancelled'?'— Cancelled':'⏰ Pending';
+    const det=it.status==='created'?('<br><span class="muted" style="font-size:12px">'+(it.groupJid||'')+(it.inviteLink?' • <a href="'+it.inviteLink+'" target="_blank">Invite link</a>':'')+(it.adminErrors&&it.adminErrors.length?' • ⚠️ admin promote: '+it.adminErrors.join('; '):'')+'</span>'):(it.status==='failed'?'<br><span style="color:#991b1b;font-size:12px">'+(it.error||'')+'</span>':'');
+    return '<div class="hist"><b>'+it.name+'</b> — '+st+' • '+new Date(it.createAt).toLocaleTimeString()+(it.createdAt?' • bana: '+new Date(it.createdAt).toLocaleTimeString():'')+det+'</div>';
+  }).join('');
+  el.innerHTML='<div class="card"><h3 style="margin-top:0">Run: '+j.count+' groups — '+j.status+'</h3><p class="muted">'+accountLabelOf(j.tenantId)+' • Window '+j.windowMinutes+' min • ✓ '+done+' created • ✗ '+failed+' failed • ⏰ '+pend+' pending'+(j.healthPaused?' • <span style="color:#b45309">Health Weak — paused</span>':'')+'</p>'+rows+
+  ((j.status==='scheduled'||j.status==='running')?'<button class="secondary" onclick="cancelGcJob(\''+j.id+'\')">Cancel run</button>':'')+'</div>';
+}
+async function viewGcJob(id){
+  const r=await platT(gcSelectedAccount(),'/group-creator/'+id);
+  if(r.status){ gcActiveJobId=r.data.id; renderGcJob(r.data); if(r.data.status==='scheduled'||r.data.status==='running') pollGcJob(); }
+  else showToast('Error: '+r.error,'err');
+}
+async function pollGcJob(){
+  if(gcPollTimer) clearTimeout(gcPollTimer);
+  if(!gcActiveJobId) return;
+  const r=await platT(gcSelectedAccount(),'/group-creator/'+gcActiveJobId);
+  if(r.status){
+    renderGcJob(r.data);
+    if((r.data.status==='scheduled'||r.data.status==='running') && currentSection==='groupcreator'){
+      gcPollTimer=setTimeout(pollGcJob,10000);
+    } else { gcActiveJobId=null; loadGcJobs(); }
+  }
+}
+async function cancelGcJob(id){
+  if(!confirm('Is Group Creator run ko cancel karein? Pending groups nahi banenge.')) return;
+  const r=await platT(gcSelectedAccount(),'/group-creator/'+id+'/cancel',{});
+  if(r.status){ showToast('Run cancelled','ok'); gcActiveJobId=null; renderGcJob(r.data); loadGcJobs(); }
+  else showToast('Cancel nahi hua: '+r.error,'err');
+}
 loadAccountsCache().then(()=>{ refresh(); loadDashboard(); loadQuick(); loadContacts(); loadNotifications(); loadAiAccountsPanel(); });
 initNotifToggles(); setInterval(refresh,5000);
 </script></body></html>
